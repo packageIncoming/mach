@@ -1,4 +1,5 @@
 #include "main.hpp"
+#include "loader.hpp"
 #include <iostream>
 
 void print_help(bool error) {
@@ -23,5 +24,18 @@ int main(int argc, char *argv[]) {
         return 0;
     }
 
+    //  load the file in
+    GGUF_File file{args.machine};
+    if (!file.ready())
+    {
+        //  something went wrong loading the file in; print the error and exit early
+        file.perror();
+        return 1;
+    }
+    //  File is clean and ready (in state VALID)
+    std::cerr << "mach: gguf: version " << file.get_version() 
+                << ", " << file.get_tensor_count() << " tensors, " 
+                << file.get_metadata_entry_count() << " keys\n";
 
+    return 0;
 }
