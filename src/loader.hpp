@@ -1,5 +1,6 @@
 #pragma once
 #include "shared.hpp"
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -146,6 +147,8 @@ struct Tensor
     std::vector<u64> dims;
     u32 type;
     u64 offset;
+    u64 n_bytes;
+    std::span<const u8> data;
 };
 
 struct MetadataRecord
@@ -197,6 +200,12 @@ class GGUF_File
     long context_length = 0;
     double rope_freq_base = 0;
     double attention_layer_norm_rms_epsilon;
+
+    //  pulling from metadata:
+    std::string_view get_string(std::string_view key) const;
+    long get_int(std::string_view key, std::optional<long> def = std::nullopt) const;
+    double get_float(std::string_view key, std::optional<double> def = std::nullopt) const;
+    long get_array_len(std::string_view key) const;
 
     void init();
 

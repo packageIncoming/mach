@@ -369,7 +369,7 @@ void GGUF_File::init()
         return;
     }
 
-    //  now extract tensors
+    //  now extract tensor headers and their data
     std::string_view current_tensor{};
     try {
         constexpr u64 U64_MAX = std::numeric_limits<u64>::max();
@@ -415,6 +415,7 @@ void GGUF_File::init()
                 n_elements *= dim;
                 t.dims.push_back(dim);
             }
+            t.n_bytes = n_elements * 4;
 
             //  check element_count * 4 (F32 byte size) overflow
             if (n_elements > U64_MAX / 4)
@@ -439,6 +440,29 @@ void GGUF_File::init()
             t.offset = extract_u64();
             move_forward(8);
         }
+
+        //  now assign each tensor its span within buf
+        long a = get_int("general.alignment", 32);
+        if (a <= 0) throw InitException{"mach: " + path + ": invalid general.alignment\n"};
+        u64 alignment = static_cast<u64>(a);
+        u64 pad = (alignment - (cursor % alignment)) % alignment;
+        u64 tensor_data_offset = cursor + pad; // the starting position where the data begins
+        for (auto& t : tensor_vec)
+        {
+            if (t.offset > buf.size() ||
+                tensor_data_offset > buf.size() - t.offset ||
+                t.n_bytes > buf.size() - (tensor_data_offset + t.offset))
+            {
+                throw InitException{"mach: " + path + ": tensor '" + std::string(t.name) + "' extends past end of file\n"};
+            }
+            t.data = buf.subspan(tensor_data_offset + t.offset, t.n_bytes);
+        }
+
+        //  now to verify each layer has its requisite tensors
+        //  2 tensors for the whole mode
+        //  9 per layer blk.N. ...
+
+
     }
     catch (OOBException& e)
     {
@@ -455,6 +479,7 @@ void GGUF_File::init()
         status = GGUFFileStatus::BAD_UNKNOWN;
         return;
     }
+
 
     //  all is done, set status to VALID
     status = GGUFFileStatus::VALID;
@@ -477,68 +502,6 @@ int GGUF_File::extract_hyperparams()
     */
     try
     {
-        auto get_string = [&](std::string_view key) -> std::string_view {
-            auto it = metadata_map.find(key);
-            if (it == metadata_map.end()) {
-                throw InitException{"mach: " + path + ": missing key '" + std::string(key) + "'\n"};
-            }
-            auto type = static_cast<RecordType>(it->second.type);
-            if (type != RecordType::STRING) {
-                throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected a string\n"};
-            }
-            return it->second.string_val;
-        };
-
-        auto get_int = [&](std::string_view key, std::optional<long> def = std::nullopt) -> long {
-            auto it = metadata_map.find(key);
-            if (it == metadata_map.end()) {
-                if (def) return *def;
-                throw InitException{"mach: " + path + ": missing key '" + std::string(key) + "'\n"};
-            }
-            auto type = static_cast<RecordType>(it->second.type);
-            switch (type) {
-                case RecordType::UINT8:
-                case RecordType::UINT16:
-                case RecordType::UINT32:
-                case RecordType::UINT64:
-                    return static_cast<long>(it->second.unsigned_val);
-                case RecordType::INT8:
-                case RecordType::INT16:
-                case RecordType::INT32:
-                case RecordType::INT64:
-                    return static_cast<long>(it->second.signed_val);
-                default:
-                    throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected an integer\n"};
-            }
-        };
-
-        auto get_float = [&](std::string_view key, std::optional<double> def = std::nullopt) -> double {
-            auto it = metadata_map.find(key);
-            if (it == metadata_map.end()) {
-                if (def) return *def;
-                throw InitException{"mach: " + path + ": missing key '" + std::string(key) + "'\n"};
-            }
-            auto type = static_cast<RecordType>(it->second.type);
-            switch (type) {
-                case RecordType::FLOAT32:
-                case RecordType::FLOAT64:
-                    return it->second.float_val;
-                default:
-                    throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected a float\n"};
-            }
-        };
-
-        auto get_array_len = [&](std::string_view key) -> long {
-            auto it = metadata_map.find(key);
-            if (it == metadata_map.end()) {
-                throw InitException{"mach: " + path + ": missing key '" + std::string(key) + "'\n"};
-            }
-            auto type = static_cast<RecordType>(it->second.type);
-            if (type != RecordType::ARRAY) {
-                throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected an array\n"};
-            }
-            return static_cast<long>(it->second.array_elem_count);
-        };
 
         general_architecture = get_string("general.architecture");
         if (general_architecture != "llama")
@@ -602,6 +565,75 @@ void GGUF_File::print_info()
                  rope_freq_base,
                  attention_layer_norm_rms_epsilon);
 }
+
+//  helpers for getting data from metadata records
+std::string_view GGUF_File::get_string(std::string_view key) const
+{
+    auto it = metadata_map.find(key);
+    if (it == metadata_map.end()) {
+        throw InitException{"mach: " + path + ": missing key '" + std::string(key) + "'\n"};
+    }
+    auto type = static_cast<RecordType>(it->second.type);
+    if (type != RecordType::STRING) {
+        throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected a string\n"};
+    }
+    return it->second.string_val;
+}
+
+long GGUF_File::get_int(std::string_view key, std::optional<long> def) const
+{
+    auto it = metadata_map.find(key);
+    if (it == metadata_map.end()) {
+        if (def) return *def;
+        throw InitException{"mach: " + path + ": missing key '" + std::string(key) + "'\n"};
+    }
+    auto type = static_cast<RecordType>(it->second.type);
+    switch (type) {
+        case RecordType::UINT8:
+        case RecordType::UINT16:
+        case RecordType::UINT32:
+        case RecordType::UINT64:
+            return static_cast<long>(it->second.unsigned_val);
+        case RecordType::INT8:
+        case RecordType::INT16:
+        case RecordType::INT32:
+        case RecordType::INT64:
+            return static_cast<long>(it->second.signed_val);
+        default:
+            throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected an integer\n"};
+    }
+}
+
+double GGUF_File::get_float(std::string_view key, std::optional<double> def) const
+{
+    auto it = metadata_map.find(key);
+    if (it == metadata_map.end()) {
+        if (def) return *def;
+        throw InitException{"mach: " + path + ": missing key '" + std::string(key) + "'\n"};
+    }
+    auto type = static_cast<RecordType>(it->second.type);
+    switch (type) {
+        case RecordType::FLOAT32:
+        case RecordType::FLOAT64:
+            return it->second.float_val;
+        default:
+            throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected a float\n"};
+    }
+}
+
+long GGUF_File::get_array_len(std::string_view key) const
+{
+    auto it = metadata_map.find(key);
+    if (it == metadata_map.end()) {
+        throw InitException{"mach: " + path + ": missing key '" + std::string(key) + "'\n"};
+    }
+    auto type = static_cast<RecordType>(it->second.type);
+    if (type != RecordType::ARRAY) {
+        throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected an array\n"};
+    }
+    return static_cast<long>(it->second.array_elem_count);
+}
+
 //  Extraction methods below:
 
 std::span<const u8> GGUF_File::extract_span(u64 byte_count)
