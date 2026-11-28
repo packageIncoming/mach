@@ -15,6 +15,7 @@ void GGUF_File::init()
 {
     std::string_view current_key{};
 
+    //  extract metadata and put into metadata_map
     try
     {
         //  verify path
@@ -364,6 +365,93 @@ void GGUF_File::init()
     if (extract_hyperparams())
     {
         //  failed
+        status = GGUFFileStatus::BAD_UNKNOWN;
+        return;
+    }
+
+    //  now extract tensors
+    std::string_view current_tensor{};
+    try {
+        constexpr u64 U64_MAX = std::numeric_limits<u64>::max();
+
+        for (u32 i = 0; i < tensor_count; ++i)
+        {
+            current_tensor = {};
+            Tensor t{};
+
+            //  get name len
+            u64 name_len = extract_u64();
+            move_forward(8);
+
+            //  get name
+            std::span<const u8> str_raw = extract_span(name_len);
+            move_forward(name_len);
+            t.name = std::string_view(reinterpret_cast<const char*>(str_raw.data()), str_raw.size());
+            current_tensor = t.name;
+
+            //  get n_dims
+            t.n_dimensions = extract_u32();
+            move_forward(4);
+            if (t.n_dimensions < 1 || t.n_dimensions > 4)
+            {
+                throw InitException{
+                    "mach: " + path + ": tensor '" + std::string(t.name) + "' has " +
+                    std::to_string(t.n_dimensions) + " dimensions (1 to 4 allowed)\n"
+                };
+            }
+
+            //  get dims and check element count overflow
+            u64 n_elements = 1;
+            for (u32 dim_i = 0; dim_i < t.n_dimensions; ++dim_i)
+            {
+                u64 dim = extract_u64();
+                move_forward(8);
+                if (dim != 0 && n_elements > U64_MAX / dim)
+                {
+                    throw InitException{
+                        "mach: " + path + ": tensor '" + std::string(t.name) + "' is too large\n"
+                    };
+                }
+                n_elements *= dim;
+                t.dims.push_back(dim);
+            }
+
+            //  check element_count * 4 (F32 byte size) overflow
+            if (n_elements > U64_MAX / 4)
+            {
+                throw InitException{
+                    "mach: " + path + ": tensor '" + std::string(t.name) + "' is too large\n"
+                };
+            }
+
+            //  get type
+            t.type = extract_u32();
+            move_forward(4);
+            if (t.type != static_cast<u32>(TensorType::F32))
+            {
+                throw InitException{
+                    "mach: " + path + ": tensor '" + std::string(t.name) +
+                    "' has unsupported type " + tensortype_to_string(t.type) + "\n"
+                };
+            }
+
+            //  get offset
+            t.offset = extract_u64();
+            move_forward(8);
+        }
+    }
+    catch (OOBException& e)
+    {
+        if (!current_tensor.empty())
+            std::cerr << "mach: " << path << ": file ends inside the tensor table (tensor '" << current_tensor << "')\n";
+        else
+            std::cerr << "mach: " << path << ": file ends inside the tensor table\n";
+        status = GGUFFileStatus::BAD_UNKNOWN;
+        return;
+    }
+    catch (InitException& e)
+    {
+        std::cerr << e.error_string;
         status = GGUFFileStatus::BAD_UNKNOWN;
         return;
     }

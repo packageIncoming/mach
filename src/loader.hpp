@@ -38,6 +38,77 @@ enum class RecordType : u32
     FLOAT64 = 12
 };
 
+enum class TensorType: u32
+{
+    F32 = 0,
+    F16 = 1,
+    Q4_0 = 2,
+    Q4_1 = 3,
+    Q5_0 = 6,
+    Q5_1 = 7,
+    Q8_0 = 8,
+    Q8_1 = 9,
+    Q2_K = 10,
+    Q3_K = 11,
+    Q4_K = 12,
+    Q5_K = 13,
+    Q6_K = 14,
+    Q8_K = 15,
+    IQ2_XXS = 16,
+    IQ2_XS = 17,
+    IQ3_XXS = 18,
+    IQ1_S = 19,
+    IQ4_NL = 20,
+    IQ3_S = 21,
+    IQ2_S = 22,
+    IQ4_XS = 23,
+    I8 = 24,
+    I16 = 25,
+    I32 = 26,
+    I64 = 27,
+    F64 = 28,
+    IQ1_M = 29,
+    BF16 = 30
+};
+
+constexpr std::string tensortype_to_string(u32 t)
+{
+    switch (t) {
+        case 0:  return "F32";
+        case 1:  return "F16";
+        case 2:  return "Q4_0";
+        case 3:  return "Q4_1";
+        case 6:  return "Q5_0";
+        case 7:  return "Q5_1";
+        case 8:  return "Q8_0";
+        case 9:  return "Q8_1";
+        case 10: return "Q2_K";
+        case 11: return "Q3_K";
+        case 12: return "Q4_K";
+        case 13: return "Q5_K";
+        case 14: return "Q6_K";
+        case 15: return "Q8_K";
+        case 16: return "IQ2_XXS";
+        case 17: return "IQ2_XS";
+        case 18: return "IQ3_XXS";
+        case 19: return "IQ1_S";
+        case 20: return "IQ4_NL";
+        case 21: return "IQ3_S";
+        case 22: return "IQ2_S";
+        case 23: return "IQ4_XS";
+        case 24: return "I8";
+        case 25: return "I16";
+        case 26: return "I32";
+        case 27: return "I64";
+        case 28: return "F64";
+        case 29: return "IQ1_M";
+        case 30: return "BF16";
+        default: return std::to_string(t);
+    }
+}
+
+
+
 constexpr std::string recordtype_to_string(RecordType t)
 {
     switch (t) {
@@ -66,6 +137,15 @@ struct OOBException
 struct InitException
 {
     std::string error_string;
+};
+
+struct Tensor
+{
+    std::string name;
+    u32 n_dimensions;
+    std::vector<u64> dims;
+    u32 type;
+    u64 offset;
 };
 
 struct MetadataRecord
@@ -103,6 +183,7 @@ class GGUF_File
     u32 version = 0;
     u32 tensor_count;
     u64 metadata_entry_count;
+    std::vector<Tensor> tensor_vec;
 
     //  hyper_parameters:
     std::string general_architecture;
