@@ -4,9 +4,12 @@
 
 void print_help(bool error) {
     std::ostream& out = error ? std::cerr : std::cout;
-    
+
     out << "mach: LLM inference engine for CPU execution.\n"
         << "Options:\n"
+        << "\t-m MODEL          : Path to the GGUF model file\n"
+        << "\t-p TEXT           : Prompt text (optional)\n"
+        << "\t-n N              : Number of tokens to generate (default: 128)\n"
         << "\t--help            : Print this help text\n"
         ;
 }

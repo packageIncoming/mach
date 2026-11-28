@@ -201,11 +201,7 @@ class GGUF_File
     double rope_freq_base = 0;
     double attention_layer_norm_rms_epsilon;
 
-    //  pulling from metadata:
-    std::string_view get_string(std::string_view key) const;
-    long get_int(std::string_view key, std::optional<long> def = std::nullopt) const;
-    double get_float(std::string_view key, std::optional<double> def = std::nullopt) const;
-    long get_array_len(std::string_view key) const;
+
 
     void init();
 
@@ -286,4 +282,10 @@ class GGUF_File
 
     void print_info();   //  prints info, doesn't verify they're correct though, run extract_hyperparams() before calling this
     void print_weights() const;
+
+    //  pulling from metadata:
+    std::string_view get_string(std::string_view key) const;
+    long get_int(std::string_view key, std::optional<long> def = std::nullopt) const;
+    double get_float(std::string_view key, std::optional<double> def = std::nullopt) const;
+    long get_array_len(std::string_view key) const;
 };
