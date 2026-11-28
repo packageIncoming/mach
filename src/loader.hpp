@@ -184,9 +184,9 @@ class GGUF_File
     u64 cursor = 0; //  the pointer to the position reads start from; 0 = index 0
     int error_code = 0; //  not valid when not in a BAD_* state
     u32 version = 0;
-    u32 tensor_count;
+    u64 tensor_count;
     u64 metadata_entry_count;
-    std::vector<Tensor> tensor_vec;
+    std::unordered_map<std::string,Tensor> tensor_map;
 
     //  hyper_parameters:
     std::string general_architecture;
@@ -285,5 +285,5 @@ class GGUF_File
     u32 get_version() {return version;}
 
     void print_info();   //  prints info, doesn't verify they're correct though, run extract_hyperparams() before calling this
-    
+    void print_weights() const;
 };

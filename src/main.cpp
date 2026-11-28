@@ -33,7 +33,6 @@ int main(int argc, char *argv[]) {
         return 1;
     }
     //  File is clean and ready (in state VALID)
-    file.print_info();
-
+    file.print_weights();
     return 0;
 }

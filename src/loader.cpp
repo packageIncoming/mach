@@ -1,9 +1,9 @@
-
 #include "loader.hpp"
 #include <cstring>
 #include <fcntl.h>
 #include <cstdio>
 #include <iostream>
+#include <set>
 #include <string>
 #include <string_view>
 #include <sys/stat.h>
@@ -14,6 +14,7 @@
 void GGUF_File::init()
 {
     std::string_view current_key{};
+    u64 current_entry = 0;
 
     //  extract metadata and put into metadata_map
     try
@@ -109,6 +110,7 @@ void GGUF_File::init()
         for (u64 i = 0; i < metadata_entry_count; ++i)
         {
             current_key = {};
+            current_entry = i + 1;
             u64 key_len = extract_u64();
             move_forward(0x8);
             std::span<const u8> str_raw = extract_span(key_len);
@@ -350,7 +352,7 @@ void GGUF_File::init()
         if (!current_key.empty())
             std::cerr << "mach: " << path << ": file ends inside metadata (key '" << current_key << "')\n";
         else
-            std::cerr << "mach: " << path << ": file ends inside metadata\n";
+            std::cerr << "mach: " << path << ": file ends inside metadata (entry " << current_entry << " of " << metadata_entry_count << ")\n";
         status = GGUFFileStatus::BAD_UNKNOWN;
         return;
     }
@@ -369,6 +371,8 @@ void GGUF_File::init()
         return;
     }
 
+    print_info();
+
     //  now extract tensor headers and their data
     std::string_view current_tensor{};
     try {
@@ -386,8 +390,9 @@ void GGUF_File::init()
             //  get name
             std::span<const u8> str_raw = extract_span(name_len);
             move_forward(name_len);
-            t.name = std::string_view(reinterpret_cast<const char*>(str_raw.data()), str_raw.size());
-            current_tensor = t.name;
+            std::string_view name_view(reinterpret_cast<const char*>(str_raw.data()), str_raw.size());
+            t.name = name_view;
+            current_tensor = name_view;
 
             //  get n_dims
             t.n_dimensions = extract_u32();
@@ -439,21 +444,29 @@ void GGUF_File::init()
             //  get offset
             t.offset = extract_u64();
             move_forward(8);
+            //  add to the tensor_map
+            tensor_map[t.name] = t;
         }
 
         //  now assign each tensor its span within buf
         long a = get_int("general.alignment", 32);
-        if (a <= 0) throw InitException{"mach: " + path + ": invalid general.alignment\n"};
+        if (a < 8 || (a & (a - 1)) != 0)
+        {
+            throw InitException{
+                "mach: " + path + ": invalid alignment " + std::to_string(a) +
+                " (key 'general.alignment' must be a power of two, at least 8)\n"
+            };
+        }
         u64 alignment = static_cast<u64>(a);
         u64 pad = (alignment - (cursor % alignment)) % alignment;
         u64 tensor_data_offset = cursor + pad; // the starting position where the data begins
-        for (auto& t : tensor_vec)
+        for (auto& [k,t] : tensor_map)
         {
             if (t.offset > buf.size() ||
                 tensor_data_offset > buf.size() - t.offset ||
                 t.n_bytes > buf.size() - (tensor_data_offset + t.offset))
             {
-                throw InitException{"mach: " + path + ": tensor '" + std::string(t.name) + "' extends past end of file\n"};
+                throw InitException{"mach: " + path + ": tensor '" + std::string(t.name) + "' runs past the end of the file\n"};
             }
             t.data = buf.subspan(tensor_data_offset + t.offset, t.n_bytes);
         }
@@ -461,6 +474,83 @@ void GGUF_File::init()
         //  now to verify each layer has its requisite tensors
         //  2 tensors for the whole mode
         //  9 per layer blk.N. ...
+        /*
+            Tensor Shape, in file order SmolLM2-135M
+            token_embd.weight [E, V] [576, 49152]
+            output_norm.weight [E] [576]
+            blk.N.attn_norm.weight [E] [576]
+            blk.N.attn_q.weight [E, H × D] [576, 576]
+            blk.N.attn_k.weight [E, K × D] [576, 192]
+            blk.N.attn_v.weight [E, K × D] [576, 192]
+            blk.N.attn_output.weight [H × D, E] [576, 576]
+            blk.N.ffn_norm.weight [E] [576]
+            blk.N.ffn_gate.weight [E, F] [576, 1536]
+            blk.N.ffn_up.weight [E, F] [576, 1536]
+            blk.N.ffn_down.weight [F, E] [1536, 576]
+
+            E = embd 
+            K = kv heads
+            D = head dim
+            F = ff
+            V = vocab
+            Dimensions are in file order
+
+        */
+
+        auto format_shape = [](std::span<const u64> dims) -> std::string {
+            std::string s = "[";
+            for (size_t i = 0; i < dims.size(); ++i) {
+                if (i > 0) s += ", ";
+                s += std::to_string(dims[i]);
+            }
+            s += "]";
+            return s;
+        };
+
+        auto require_tensor = [&](std::string name, std::initializer_list<u64> expected) -> const Tensor& {
+            auto it = tensor_map.find(name);
+            if (it == tensor_map.end()) {
+                throw InitException{"mach: " + path + ": missing tensor '" + name + "'\n"};
+            }
+            const Tensor& t = it->second;
+            std::vector<u64> actual = t.dims;
+            while (actual.size() > 1 && actual.back() == 1) {
+                actual.pop_back();
+            }
+            std::vector<u64> exp_vec(expected);
+            if (actual != exp_vec) {
+                throw InitException{
+                    "mach: " + path + ": tensor '" + name + "' has shape " +
+                    format_shape(t.dims) + ", expected " + format_shape(exp_vec) + "\n"
+                };
+            }
+            return t;
+        };
+
+        const u64 E = static_cast<u64>(embedding_length);
+        const u64 H = static_cast<u64>(attention_head_count);
+        const u64 K = static_cast<u64>(attention_head_count_kv);
+        const u64 D = static_cast<u64>(attention_key_length);
+        const u64 F = static_cast<u64>(feed_forward_length);
+        const u64 V = static_cast<u64>(vocab_size);
+
+        //  2 model-level tensors
+        require_tensor("token_embd.weight",  {E, V});
+        require_tensor("output_norm.weight", {E});
+
+        //  9 tensors per layer
+        for (long n = 0; n < block_count; ++n) {
+            const std::string blk = "blk." + std::to_string(n) + ".";
+            require_tensor(blk + "attn_norm.weight",   {E});
+            require_tensor(blk + "attn_q.weight",      {E, H * D});
+            require_tensor(blk + "attn_k.weight",      {E, K * D});
+            require_tensor(blk + "attn_v.weight",      {E, K * D});
+            require_tensor(blk + "attn_output.weight", {H * D, E});
+            require_tensor(blk + "ffn_norm.weight",    {E});
+            require_tensor(blk + "ffn_gate.weight",    {E, F});
+            require_tensor(blk + "ffn_up.weight",      {E, F});
+            require_tensor(blk + "ffn_down.weight",    {F, E});
+        }
 
 
     }
@@ -547,7 +637,7 @@ int GGUF_File::extract_hyperparams()
 
 void GGUF_File::print_info()
 {
-    std::fprintf(stderr, "mach: gguf: version %" PRIu32 ", %" PRIu32 " tensors, %" PRIu64 " keys\n",
+    std::fprintf(stderr, "mach: gguf: version %" PRIu32 ", %" PRIu64 " tensors, %" PRIu64 " keys\n",
                  version, tensor_count, metadata_entry_count);
 
     std::fprintf(stderr, "mach: model: %s, layers %ld, embd %ld, ff %ld, heads %ld, kv heads %ld, head dim %ld\n",
@@ -564,6 +654,36 @@ void GGUF_File::print_info()
                  context_length,
                  rope_freq_base,
                  attention_layer_norm_rms_epsilon);
+}
+void GGUF_File::print_weights() const
+{
+    std::set<u32> types_present;
+    u64 total_params = 0;
+    u64 total_bytes = 0;
+
+    for (const auto& [name, t] : tensor_map)
+    {
+        types_present.insert(t.type);
+
+        u64 elems = 1;
+        for (u64 d : t.dims)
+        {
+            elems *= d;
+        }
+        total_params += elems;
+        total_bytes += t.n_bytes;
+    }
+
+    std::string types_str;
+    for (u32 type_id : types_present)
+    {
+        if (!types_str.empty()) types_str += "+";
+        types_str += tensortype_to_string(type_id);
+    }
+
+    double mib = static_cast<double>(total_bytes) / (1024.0 * 1024.0);
+    std::fprintf(stderr, "mach: weights: %s, %" PRIu64 " parameters, %.1f MiB\n",
+                 types_str.c_str(), total_params, mib);
 }
 
 //  helpers for getting data from metadata records
