@@ -17,13 +17,55 @@ enum class GGUFFileStatus
     BAD_SHORT,
     BAD_TRUNC_HEADER,
     BAD_UNKNOWN,
-    BAD_REG_FILE,   
+    BAD_REG_FILE,
     NONE,
 };
+
+enum class RecordType : u32
+{
+    UINT8 = 0,
+    INT8 = 1,
+    UINT16 = 2,
+    INT16 = 3,
+    UINT32 = 4,
+    INT32  = 5,
+    FLOAT32 = 6,
+    BOOL = 7,
+    STRING = 8,
+    ARRAY = 9,
+    UINT64 = 10,
+    INT64 = 11,
+    FLOAT64 = 12
+};
+
+constexpr std::string recordtype_to_string(RecordType t)
+{
+    switch (t) {
+        case RecordType::UINT8:   return "UINT8";
+        case RecordType::INT8:    return "INT8";
+        case RecordType::UINT16:  return "UINT16";
+        case RecordType::INT16:   return "INT16";
+        case RecordType::UINT32:  return "UINT32";
+        case RecordType::INT32:   return "INT32";
+        case RecordType::FLOAT32: return "FLOAT32";
+        case RecordType::BOOL:    return "BOOL";
+        case RecordType::STRING:  return "STRING";
+        case RecordType::ARRAY:   return "ARRAY";
+        case RecordType::UINT64:  return "UINT64";
+        case RecordType::INT64:   return "INT64";
+        case RecordType::FLOAT64: return "FLOAT64";
+        default:                  return "UNKNOWN";
+    }
+}
 
 struct OOBException
 {
     u64 addr;
+};
+
+struct InitException
+{
+    std::string error_string;
 };
 
 struct MetadataRecord
@@ -61,6 +103,20 @@ class GGUF_File
     u32 version = 0;
     u32 tensor_count;
     u64 metadata_entry_count;
+
+    //  hyper_parameters:
+    std::string general_architecture;
+    long block_count = 0;
+    long embedding_length = 0;
+    long feed_forward_length = 0;
+    long attention_head_count = 0;
+    long attention_head_count_kv = 0;
+    long attention_key_length = 0;
+    long vocab_size = 0;
+    long context_length = 0;
+    double rope_freq_base = 0;
+    double attention_layer_norm_rms_epsilon;
+
     void init();
 
     bool cursor_oob(){return cursor >= buf.size();}
@@ -86,6 +142,10 @@ class GGUF_File
     u16 extract_u16();
     u8 extract_u8();
 
+    int extract_hyperparams();    //  Extracts the hyperparameters content (mach: model: llama, layers x, embd x, ...); returns 0 on success 1 on fail
+
+
+    //----------PUBLIC METHODS ----------//
     public:
     bool ready() {return status == GGUFFileStatus::VALID;}
     void perror();  //  prints error based on what bad state it's in (state not VALID)
@@ -133,4 +193,7 @@ class GGUF_File
     u32 get_tensor_count() {return tensor_count;}
     u64 get_metadata_entry_count() {return metadata_entry_count;}
     u32 get_version() {return version;}
+
+    void print_info();   //  prints info, doesn't verify they're correct though, run extract_hyperparams() before calling this
+    
 };

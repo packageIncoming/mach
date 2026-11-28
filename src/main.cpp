@@ -33,9 +33,7 @@ int main(int argc, char *argv[]) {
         return 1;
     }
     //  File is clean and ready (in state VALID)
-    std::cerr << "mach: gguf: version " << file.get_version() 
-                << ", " << file.get_tensor_count() << " tensors, " 
-                << file.get_metadata_entry_count() << " keys\n";
+    file.print_info();
 
     return 0;
 }

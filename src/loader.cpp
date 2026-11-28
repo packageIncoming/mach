@@ -4,12 +4,17 @@
 #include <fcntl.h>
 #include <cstdio>
 #include <iostream>
+#include <string>
 #include <string_view>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <cinttypes>
+#include <optional>
 
 void GGUF_File::init()
 {
+    std::string_view current_key{};
+
     try
     {
         //  verify path
@@ -99,13 +104,20 @@ void GGUF_File::init()
             
         */
 
-        for(u64 i =0; i < metadata_entry_count; ++i)
+
+        for (u64 i = 0; i < metadata_entry_count; ++i)
         {
+            current_key = {};
             u64 key_len = extract_u64();
             move_forward(0x8);
             std::span<const u8> str_raw = extract_span(key_len);
-            //  cast it to a string_view
-            std::string_view key = std::string_view(reinterpret_cast<const char*>(str_raw.data()),str_raw.size());
+            std::string_view key = std::string_view(reinterpret_cast<const char*>(str_raw.data()), str_raw.size());
+            current_key = key;
+            //  if this key already exists it's an error
+            if (metadata_map.find(key) != metadata_map.end())
+            {
+                throw InitException{"mach: " + path + ": duplicate key '" + std::string(key) + "'\n"};
+            }
             //  begin constructing the MetadataRecord
             MetadataRecord record{};
 
@@ -195,12 +207,12 @@ void GGUF_File::init()
                     //  if the element type is also an array (arr of arrs) throw and stop
                     if (elem_type == 9)
                     {
-                        status = GGUFFileStatus::BAD_UNKNOWN;
-                        std::cerr<< "mach: nested array not supported in GGUF file\n";
-                        return;
+                        throw InitException("mach: nested array not supported in GGUF file\n");
                     }
                     //  get u64 element count
                     u64 elem_count = extract_u64();
+                    record.array_elem_count = elem_count;
+                    record.array_elem_type = elem_type;
                     move_forward(8);
                     //  consume elements
                     for(u64 e_idx = 0; e_idx< elem_count; ++e_idx)
@@ -298,9 +310,7 @@ void GGUF_File::init()
                                 break;
                             }
                             default:
-                                std::cerr<<"unknown type\n";
-                                status = GGUFFileStatus::BAD_UNKNOWN;
-                                return;
+                                throw InitException("mach: unknown type\n");
                         }
                     }
                     break;
@@ -327,32 +337,192 @@ void GGUF_File::init()
                     break;
                 }
                 default:
-                    std::cerr << "unknown type\n";
-                    status = GGUFFileStatus::BAD_UNKNOWN;
-                    return; 
+                    throw InitException("mach: unknown type\n");
             }
             //  add to the hashmap
             metadata_map[key] = record;
         }
 
-
-        //  all is done, set status to VALID
-        status = GGUFFileStatus::VALID;
     }
-    catch (OOBException)
+    catch (OOBException& e)
     {
-        status = GGUFFileStatus::BAD_SHORT;
+        if (!current_key.empty())
+            std::cerr << "mach: " << path << ": file ends inside metadata (key '" << current_key << "')\n";
+        else
+            std::cerr << "mach: " << path << ": file ends inside metadata\n";
+        status = GGUFFileStatus::BAD_UNKNOWN;
         return;
     }
+    catch (InitException& e)
+    {
+        std::cerr << e.error_string;
+        status = GGUFFileStatus::BAD_UNKNOWN;
+        return;
+    }
+
+    //  now the metadata map should be filled, try extracting and setting hyperparams
+    if (extract_hyperparams())
+    {
+        //  failed
+        status = GGUFFileStatus::BAD_UNKNOWN;
+        return;
+    }
+
+    //  all is done, set status to VALID
+    status = GGUFFileStatus::VALID;
 }
+
+int GGUF_File::extract_hyperparams()
+{
+    //  verify the ten hyperparameters and set defaults for the non-critical ones
+    /*
+        block_count embedding_length feed_forward_length attention.head_count
+            attention.head_count_kv attention.key_length vocab_size context_length
+            rope.freq_base attention.layer_norm_rms_epsilon
+
+        critical rows get print to stderr "missing key '<key>'"
+
+        kv heads must cleanly divide heads
+
+        rope base eps get printed with six sig digits no trailing zeroes and exponent when # is very small or alrge
+        
+    */
+    try
+    {
+        auto get_string = [&](std::string_view key) -> std::string_view {
+            auto it = metadata_map.find(key);
+            if (it == metadata_map.end()) {
+                throw InitException{"mach: " + path + ": missing key '" + std::string(key) + "'\n"};
+            }
+            auto type = static_cast<RecordType>(it->second.type);
+            if (type != RecordType::STRING) {
+                throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected a string\n"};
+            }
+            return it->second.string_val;
+        };
+
+        auto get_int = [&](std::string_view key, std::optional<long> def = std::nullopt) -> long {
+            auto it = metadata_map.find(key);
+            if (it == metadata_map.end()) {
+                if (def) return *def;
+                throw InitException{"mach: " + path + ": missing key '" + std::string(key) + "'\n"};
+            }
+            auto type = static_cast<RecordType>(it->second.type);
+            switch (type) {
+                case RecordType::UINT8:
+                case RecordType::UINT16:
+                case RecordType::UINT32:
+                case RecordType::UINT64:
+                    return static_cast<long>(it->second.unsigned_val);
+                case RecordType::INT8:
+                case RecordType::INT16:
+                case RecordType::INT32:
+                case RecordType::INT64:
+                    return static_cast<long>(it->second.signed_val);
+                default:
+                    throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected an integer\n"};
+            }
+        };
+
+        auto get_float = [&](std::string_view key, std::optional<double> def = std::nullopt) -> double {
+            auto it = metadata_map.find(key);
+            if (it == metadata_map.end()) {
+                if (def) return *def;
+                throw InitException{"mach: " + path + ": missing key '" + std::string(key) + "'\n"};
+            }
+            auto type = static_cast<RecordType>(it->second.type);
+            switch (type) {
+                case RecordType::FLOAT32:
+                case RecordType::FLOAT64:
+                    return it->second.float_val;
+                default:
+                    throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected a float\n"};
+            }
+        };
+
+        auto get_array_len = [&](std::string_view key) -> long {
+            auto it = metadata_map.find(key);
+            if (it == metadata_map.end()) {
+                throw InitException{"mach: " + path + ": missing key '" + std::string(key) + "'\n"};
+            }
+            auto type = static_cast<RecordType>(it->second.type);
+            if (type != RecordType::ARRAY) {
+                throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected an array\n"};
+            }
+            return static_cast<long>(it->second.array_elem_count);
+        };
+
+        general_architecture = get_string("general.architecture");
+        if (general_architecture != "llama")
+        {
+            throw InitException{"mach: " + path + ": unsupported architecture '" + general_architecture + "' (only 'llama' is supported)\n"};
+        }
+        const std::string prefix = general_architecture + ".";
+
+        block_count                      = get_int(prefix + "block_count");
+        embedding_length                 = get_int(prefix + "embedding_length");
+        feed_forward_length              = get_int(prefix + "feed_forward_length");
+        attention_head_count             = get_int(prefix + "attention.head_count");
+        attention_head_count_kv          = get_int(prefix + "attention.head_count_kv", attention_head_count);
+        attention_key_length             = get_int(prefix + "attention.key_length", embedding_length / attention_head_count);
+        context_length                   = get_int(prefix + "context_length");
+        rope_freq_base                   = get_float(prefix + "rope.freq_base", 10000.0);
+        attention_layer_norm_rms_epsilon = get_float(prefix + "attention.layer_norm_rms_epsilon");
+        
+        if (attention_head_count_kv <= 0 || attention_head_count % attention_head_count_kv != 0) {
+            throw InitException{
+                "mach: " + path + ": key '" + prefix + "attention.head_count_kv' (" +
+                std::to_string(attention_head_count_kv) + ") does not divide the head count (" +
+                std::to_string(attention_head_count) + ")\n"
+            };
+        }
+
+        if (metadata_map.contains(prefix + "vocab_size")) {
+            vocab_size = get_int(prefix + "vocab_size");
+        } else {
+            vocab_size = get_array_len("tokenizer.ggml.tokens");
+        }
+
+    }
+    catch (InitException& e)
+    {
+        status = GGUFFileStatus::BAD_UNKNOWN;
+        std::cerr << e.error_string;
+        return 1;
+    }
+
+    return 0;
+}
+
+void GGUF_File::print_info()
+{
+    std::fprintf(stderr, "mach: gguf: version %" PRIu32 ", %" PRIu32 " tensors, %" PRIu64 " keys\n",
+                 version, tensor_count, metadata_entry_count);
+
+    std::fprintf(stderr, "mach: model: %s, layers %ld, embd %ld, ff %ld, heads %ld, kv heads %ld, head dim %ld\n",
+                 general_architecture.c_str(),
+                 block_count,
+                 embedding_length,
+                 feed_forward_length,
+                 attention_head_count,
+                 attention_head_count_kv,
+                 attention_key_length);
+
+    std::fprintf(stderr, "mach: model: vocab %ld, ctx %ld, rope base %g, eps %g\n",
+                 vocab_size,
+                 context_length,
+                 rope_freq_base,
+                 attention_layer_norm_rms_epsilon);
+}
+//  Extraction methods below:
 
 std::span<const u8> GGUF_File::extract_span(u64 byte_count)
 {
-    if (offset_oob(cursor+byte_count-1)) 
+    if (cursor > buf.size() || byte_count > buf.size() - cursor)
     {
-        throw OOBException{std::min(buf.size(),cursor+byte_count-1)};
+        throw OOBException{buf.size()};
     }
-    return buf.subspan(cursor,byte_count);
+    return buf.subspan(cursor, byte_count);
 }
 
 u64 GGUF_File::extract_u64()
