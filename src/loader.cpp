@@ -686,6 +686,164 @@ void GGUF_File::print_weights() const
                  types_str.c_str(), total_params, mib);
 }
 
+//  getting metadata whose value is an array
+const std::vector<u64>& GGUF_File::get_u64_array(std::string_view key) const
+{
+    static const std::vector<u64> empty{};
+    auto it = metadata_map.find(key);
+    if (it == metadata_map.end()) return empty;
+
+    auto type = static_cast<RecordType>(it->second.type);
+    if (type != RecordType::ARRAY) {
+        throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected an array\n"};
+    }
+    auto elem_type = static_cast<RecordType>(it->second.array_elem_type);
+    switch (elem_type) {
+        case RecordType::UINT8:
+        case RecordType::UINT16:
+        case RecordType::UINT32:
+        case RecordType::UINT64:
+            return it->second.array_unsigned_vals;
+        default:
+            throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has element type " + recordtype_to_string(elem_type) + ", expected an unsigned integer\n"};
+    }
+}
+
+const std::vector<i64>& GGUF_File::get_i64_array(std::string_view key) const
+{
+    static const std::vector<i64> empty{};
+    auto it = metadata_map.find(key);
+    if (it == metadata_map.end()) return empty;
+
+    auto type = static_cast<RecordType>(it->second.type);
+    if (type != RecordType::ARRAY) {
+        throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected an array\n"};
+    }
+    auto elem_type = static_cast<RecordType>(it->second.array_elem_type);
+    switch (elem_type) {
+        case RecordType::INT8:
+        case RecordType::INT16:
+        case RecordType::INT32:
+        case RecordType::INT64:
+            return it->second.array_signed_vals;
+        default:
+            throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has element type " + recordtype_to_string(elem_type) + ", expected a signed integer\n"};
+    }
+}
+
+const std::vector<double>& GGUF_File::get_float_array(std::string_view key) const
+{
+    static const std::vector<double> empty{};
+    auto it = metadata_map.find(key);
+    if (it == metadata_map.end()) return empty;
+
+    auto type = static_cast<RecordType>(it->second.type);
+    if (type != RecordType::ARRAY) {
+        throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected an array\n"};
+    }
+    auto elem_type = static_cast<RecordType>(it->second.array_elem_type);
+    if (elem_type != RecordType::FLOAT32 && elem_type != RecordType::FLOAT64) {
+        throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has element type " + recordtype_to_string(elem_type) + ", expected a float\n"};
+    }
+    return it->second.array_float_vals;
+}
+
+const std::vector<bool>& GGUF_File::get_bool_array(std::string_view key) const
+{
+    static const std::vector<bool> empty{};
+    auto it = metadata_map.find(key);
+    if (it == metadata_map.end()) return empty;
+
+    auto type = static_cast<RecordType>(it->second.type);
+    if (type != RecordType::ARRAY) {
+        throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected an array\n"};
+    }
+    auto elem_type = static_cast<RecordType>(it->second.array_elem_type);
+    if (elem_type != RecordType::BOOL) {
+        throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has element type " + recordtype_to_string(elem_type) + ", expected a bool\n"};
+    }
+    return it->second.array_bool_vals;
+}
+
+const std::vector<std::string_view>& GGUF_File::get_string_array(std::string_view key) const
+{
+    static const std::vector<std::string_view> empty{};
+    auto it = metadata_map.find(key);
+    if (it == metadata_map.end()) return empty;
+
+    auto type = static_cast<RecordType>(it->second.type);
+    if (type != RecordType::ARRAY) {
+        throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected an array\n"};
+    }
+    auto elem_type = static_cast<RecordType>(it->second.array_elem_type);
+    if (elem_type != RecordType::STRING) {
+        throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has element type " + recordtype_to_string(elem_type) + ", expected a string\n"};
+    }
+    return it->second.array_string_vals;
+}
+
+//  public helpers for getting metadata
+std::optional<std::string_view> GGUF_File::try_get_string(std::string_view key) const
+{
+    auto it = metadata_map.find(key);
+    if (it == metadata_map.end()) return std::nullopt;
+
+    auto type = static_cast<RecordType>(it->second.type);
+    if (type != RecordType::STRING) {
+        throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected a string\n"};
+    }
+    return it->second.string_val;
+}
+
+std::optional<long> GGUF_File::try_get_int(std::string_view key) const
+{
+    auto it = metadata_map.find(key);
+    if (it == metadata_map.end()) return std::nullopt;
+
+    auto type = static_cast<RecordType>(it->second.type);
+    switch (type) {
+        case RecordType::UINT8:
+        case RecordType::UINT16:
+        case RecordType::UINT32:
+        case RecordType::UINT64:
+            return static_cast<long>(it->second.unsigned_val);
+        case RecordType::INT8:
+        case RecordType::INT16:
+        case RecordType::INT32:
+        case RecordType::INT64:
+            return static_cast<long>(it->second.signed_val);
+        default:
+            throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected an integer\n"};
+    }
+}
+
+std::optional<double> GGUF_File::try_get_float(std::string_view key) const
+{
+    auto it = metadata_map.find(key);
+    if (it == metadata_map.end()) return std::nullopt;
+
+    auto type = static_cast<RecordType>(it->second.type);
+    switch (type) {
+        case RecordType::FLOAT32:
+        case RecordType::FLOAT64:
+            return it->second.float_val;
+        default:
+            throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected a float\n"};
+    }
+}
+
+std::optional<long> GGUF_File::try_get_array_len(std::string_view key) const
+{
+    auto it = metadata_map.find(key);
+    if (it == metadata_map.end()) return std::nullopt;
+
+    auto type = static_cast<RecordType>(it->second.type);
+    if (type != RecordType::ARRAY) {
+        throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected an array\n"};
+    }
+    return static_cast<long>(it->second.array_elem_count);
+}
+
 //  helpers for getting data from metadata records
 std::string_view GGUF_File::get_string(std::string_view key) const
 {

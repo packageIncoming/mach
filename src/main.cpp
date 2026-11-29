@@ -1,7 +1,7 @@
 #include "main.hpp"
 #include "loader.hpp"
 #include <iostream>
-
+#include "mach_tokenizer.hpp"
 void print_help(bool error) {
     std::ostream& out = error ? std::cerr : std::cout;
 
@@ -37,5 +37,12 @@ int main(int argc, char *argv[]) {
     }
     //  File is clean and ready (in state VALID)
     file.print_weights();
+
+    //  make the tokenizer
+    MachTokenizer tokenizer{file};
+    if (!tokenizer.is_ready())
+    {
+        return 1;
+    }
     return 0;
 }

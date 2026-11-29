@@ -166,12 +166,12 @@ struct MetadataRecord
     std::string_view string_val;    //  its a view into the buf, not its own data
     //  array-based values
     u32 array_elem_type;
-    u64 array_elem_count;
-    std::vector<u64> array_unsigned_vals;   //  array values, if array_elem_type is for an unsigned variety
-    std::vector<i64> array_signed_vals;   //  array values, if array_elem_type is for a signed variety
-    std::vector<double> array_float_vals;   //  array vals if elems are floats/doubles
-    std::vector<bool> array_bool_vals;  
-    std::vector<std::string_view> array_string_vals;    //  strings stored as stringview to avoid copy
+    u64 array_elem_count = 0;
+    std::vector<u64> array_unsigned_vals{};   //  array values, if array_elem_type is for an unsigned variety
+    std::vector<i64> array_signed_vals{};   //  array values, if array_elem_type is for a signed variety
+    std::vector<double> array_float_vals{};   //  array vals if elems are floats/doubles
+    std::vector<bool> array_bool_vals{};  
+    std::vector<std::string_view> array_string_vals{};    //  strings stored as stringview to avoid copy
 };
 
 class GGUF_File
@@ -201,7 +201,11 @@ class GGUF_File
     double rope_freq_base = 0;
     double attention_layer_norm_rms_epsilon;
 
-
+    //  pulling from metadata:
+    std::string_view get_string(std::string_view key) const;
+    long get_int(std::string_view key, std::optional<long> def = std::nullopt) const;
+    double get_float(std::string_view key, std::optional<double> def = std::nullopt) const;
+    long get_array_len(std::string_view key) const;
 
     void init();
 
@@ -279,13 +283,23 @@ class GGUF_File
     u32 get_tensor_count() {return tensor_count;}
     u64 get_metadata_entry_count() {return metadata_entry_count;}
     u32 get_version() {return version;}
+    std::string get_path(){return path;}
 
     void print_info();   //  prints info, doesn't verify they're correct though, run extract_hyperparams() before calling this
     void print_weights() const;
 
-    //  pulling from metadata:
-    std::string_view get_string(std::string_view key) const;
-    long get_int(std::string_view key, std::optional<long> def = std::nullopt) const;
-    double get_float(std::string_view key, std::optional<double> def = std::nullopt) const;
-    long get_array_len(std::string_view key) const;
+    //  public methods for accessing metadata depending on what kind of metadata is needed:
+    std::optional<std::string_view> try_get_string(std::string_view key) const;
+    std::optional<long> try_get_int(std::string_view key) const;
+    std::optional<double> try_get_float(std::string_view key) const;
+    std::optional<long> try_get_array_len(std::string_view key) const;
+
+    //  for metadata that is an array this suite can be used instead:
+    const std::vector<u64>& get_u64_array(std::string_view key) const;
+    const std::vector<i64>& get_i64_array(std::string_view key) const;
+    const std::vector<double>& get_float_array(std::string_view key) const;
+    const std::vector<bool>& get_bool_array(std::string_view key) const;
+    const std::vector<std::string_view>& get_string_array(std::string_view key) const;
+
+    long get_vocab_size() {return vocab_size;}
 };
