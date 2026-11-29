@@ -306,4 +306,6 @@ class GGUF_File
     const std::vector<std::string_view>& get_string_array(std::string_view key) const;
 
     long get_vocab_size() {return vocab_size;}
+    long get_embd(){ return embedding_length;}
+    double get_rms_epsilon() const { return attention_layer_norm_rms_epsilon;}
 };

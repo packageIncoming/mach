@@ -36,8 +36,12 @@ class Machine
         return t;
     }
     std::span<const float> tensor_row_to_floats(const Tensor& tensor, int row);
+    std::span<const float> tensor_1d_to_floats(const Tensor& tensor);
 
-    double dot_prod(std::span<const float> a, std::span<const float> b);
+
+    float dot_prod(std::span<const float> a, std::span<const float> b);
+    std::vector<float> rms_norm(std::span<const float> vec, std::span<const float> weights, float eps);
+
 
     public:
 

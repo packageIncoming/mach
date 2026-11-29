@@ -1,4 +1,6 @@
 #include "machine.hpp"
+#include "loader.hpp"
+#include <cmath>
 #include <iostream>
 #include <string>
 
@@ -39,9 +41,35 @@ std::span<const float> Machine::tensor_row_to_floats(const Tensor& tensor, int r
     );
 }
 
-double Machine::dot_prod(std::span<const float> a, std::span<const float> b)
+std::span<const float> Machine::tensor_1d_to_floats(const Tensor& tensor) {
+    if (tensor.n_dimensions != 1) {
+        throw MachineException(
+            "unexpected dimension count, expected 1 got " + std::to_string(tensor.n_dimensions) + "\n"
+        );
+    }
+
+    const size_t count = static_cast<size_t>(tensor.dims[0]);
+    const size_t expected_bytes = count * sizeof(float);
+
+    if (expected_bytes > tensor.data.size()) {
+        throw MachineException("Tensor data buffer is smaller than expected byte range\n");
+    }
+
+    const u8* raw_ptr = tensor.data.data();
+
+    if (reinterpret_cast<uintptr_t>(raw_ptr) % alignof(float) != 0) {
+        throw MachineException("Tensor pointer is not 4-byte aligned for float\n");
+    }
+
+    return std::span<const float>(
+        reinterpret_cast<const float*>(raw_ptr),
+        count
+    );
+}
+
+float Machine::dot_prod(std::span<const float> a, std::span<const float> b)
 {
-    double prod = 0;
+    float prod = 0.0f;
     if (a.size() != b.size())
     {
         throw MachineException("cannot perform dot prod on mismatched vector sizes\n");
@@ -53,11 +81,35 @@ double Machine::dot_prod(std::span<const float> a, std::span<const float> b)
     return prod;
 }
 
+std::vector<float> Machine::rms_norm(std::span<const float> vec, std::span<const float> weights, float eps)
+{
+    std::vector<float>out(vec.size(),0);
+
+    //  calculate ms
+    float ms = 0.0f;
+    for(size_t i =0; i < vec.size(); ++i)
+    {
+        ms += (vec[i]*vec[i]);
+    }
+    ms /= vec.size();
+
+    float denom = std::sqrt(ms + eps);
+
+    //  calculate h_i for all i 0 thru E-1
+    for(size_t i =0; i<vec.size(); ++i)
+    {
+        out[i] = (vec[i] /denom)* weights[i];
+    }
+
+    return out;
+}
 
 
 //  generate n_toks tokens
 std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
 {
+    long V = file.get_vocab_size();
+    long E = file.get_embd();
     std::vector<std::string> out;
 
     //  tokenize the prompt
@@ -70,14 +122,34 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
 
     
     //  calculate h = RMSNorm(x) * output_norm.weight
-    std::span<const float> h = x; //  x for now  
+    const Tensor* output_norm_weight = get_tensor("output_norm.weight");
+    std::span<const float> norm_weight_vec = tensor_1d_to_floats(*output_norm_weight);
+    std::vector<float> h = rms_norm(x, norm_weight_vec, file.get_rms_epsilon());
     //  calculate score for each token of the vocab s_v = (row v ) * h for v=0 to V-1
     //  get next token, v, which is the token with the highest score
     i32 next_tok = -1;
     double best_score = 0;
+
+    //  if output.weight is present use it instead of token_embd.weight
+    const Tensor*  output_matrix = token_embd_weight;
+    if (try_get_tensor("output.weight") != nullptr)
+    {
+        //  exists; use it instead
+        output_matrix = get_tensor("output.weight");
+        //  make sure it is of shape [E,V]
+        if (output_matrix->n_dimensions != 2)
+        {
+            throw MachineException("mach: output.weight present but dimensions != 2\n");
+        }
+        if (output_matrix->dims[0] != static_cast<u64>(E) || output_matrix->dims[1] != static_cast<u64>(V))
+        {
+            throw MachineException("mach: output.weight present but wrong shape\n");
+        }
+    }
+
     for(long i = 0; i< file.get_vocab_size(); ++i)
     {
-        double score = dot_prod(h, tensor_row_to_floats(*token_embd_weight, i));
+        double score = dot_prod(h, tensor_row_to_floats(*output_matrix, i));
         if (next_tok == -1 || score > best_score)
         {
             next_tok = i;
@@ -85,7 +157,11 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
         }
     }
     //  decode(v) and output to stdout
-    std::cout << "'" << tokenizer.decode(next_tok) << "' " << std::to_string(next_tok) << " " << std::to_string(n_toks) <<  "\n";
+    if (n_toks>0)
+    {
+        std::cout <<  tokenizer.decode(next_tok);
+    }
+    std::cout << std::endl;
 
     return out;
 }
