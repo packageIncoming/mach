@@ -2,11 +2,9 @@
 #include "loader.hpp"
 #include "tokenizer.h"
 
-struct TokenizerException
-{
-    std::string error_string;
+struct TokenizerException : std::runtime_error {
+    using std::runtime_error::runtime_error;
 };
-
 
 class MachTokenizer
 {

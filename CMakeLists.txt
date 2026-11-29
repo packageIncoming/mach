@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE RelWithDebInfo)
 endif()
 add_compile_options(-Wall -Wextra -Werror)
-add_executable(mach src/main.cpp src/loader.cpp src/shared.hpp src/tokenizer.h src/mach_tokenizer.cpp)
+add_executable(mach src/main.cpp src/loader.cpp src/shared.hpp src/tokenizer.h src/mach_tokenizer.cpp src/machine.cpp)
 
 
 set(MACH_SANITIZE "" CACHE STRING "whether to enable ASan and UBSan")
