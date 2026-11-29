@@ -44,5 +44,14 @@ int main(int argc, char *argv[]) {
     {
         return 1;
     }
+    if (!args.prompt.has_value()) return 0;
+    //  encode the prompt
+    std::vector<i32> encoding = tokenizer.encode(args.prompt.value());
+    if (encoding.size() == 0)
+    {
+        std::cerr <<"mach: the prompt has no tokens\n";
+        return 2;
+    }
+    std::cerr << "mach: prompt: " << encoding.size() << " tokens\n";
     return 0;
 }

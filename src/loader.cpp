@@ -832,6 +832,18 @@ std::optional<double> GGUF_File::try_get_float(std::string_view key) const
     }
 }
 
+std::optional<bool> GGUF_File::try_get_bool(std::string_view key) const
+{
+    auto it = metadata_map.find(key);
+    if (it == metadata_map.end()) return std::nullopt;
+
+    auto type = static_cast<RecordType>(it->second.type);
+    if (type != RecordType::BOOL) {
+        throw InitException{"mach: " + path + ": key '" + std::string(key) + "' has type " + recordtype_to_string(type) + ", expected a bool\n"};
+    }
+    return it->second.bool_val;
+}
+
 std::optional<long> GGUF_File::try_get_array_len(std::string_view key) const
 {
     auto it = metadata_map.find(key);

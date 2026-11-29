@@ -293,6 +293,7 @@ class GGUF_File
     std::optional<long> try_get_int(std::string_view key) const;
     std::optional<double> try_get_float(std::string_view key) const;
     std::optional<long> try_get_array_len(std::string_view key) const;
+    std::optional<bool> try_get_bool(std::string_view key) const;
 
     //  for metadata that is an array this suite can be used instead:
     const std::vector<u64>& get_u64_array(std::string_view key) const;

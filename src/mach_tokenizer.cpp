@@ -61,13 +61,45 @@ MachTokenizer::MachTokenizer(GGUF_File& file)
     }
     
     //  check the metadata to see whether or not to use a BOS token
-    // std::optional<bool> add_bos = file.try
+    //  if tokenizer.ggml.pre is llama-bpe then we also use BOS
+    std::optional<bool> add_bos = file.try_get_bool("tokenizer.ggml.add_bos_token");
+    if ((add_bos.has_value() && add_bos.value() == true)|| ggml_pre == "llama-bpe")
+    {
+        include_bos = true;
+    }
+
+    //  get the BOS token too
+    std::optional<long> bos_token_id = file.try_get_int("tokenizer.ggml.bos_token_id");
+    if (bos_token_id.has_value())
+    {
+        if (bos_token_id< 0 || bos_token_id > vocab.tokens.size())
+        {
+            throw TokenizerException("mach: BOS token out of bounds of vocab");
+        }
+    }
+    bos_id = bos_token_id.value();
+    
 
     //  make the tokenizer
     tokenizer = tokenizer::Tokenizer{vocab};    
 
 
     //  tokenizer is now ready
-    std::cout << "successfully made the mach tokenizer\n";
     ready = true;
+}
+
+std::vector<i32> MachTokenizer::encode(std::string_view text) const
+{
+    std::vector<i32> out = tokenizer->encode(text);
+
+    if (include_bos)
+    {
+        out.insert(out.begin(),bos_id);
+    }
+
+    return out;
+}
+std::string_view MachTokenizer::decode(i32 id) const
+{
+    return tokenizer->decode(id);
 }
