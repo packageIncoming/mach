@@ -295,6 +295,9 @@ class GGUF_File
     std::optional<long> try_get_array_len(std::string_view key) const;
     std::optional<bool> try_get_bool(std::string_view key) const;
 
+    //  public methods for getting tensors or tensor data:
+    const Tensor* try_get_tensor(std::string key);
+
     //  for metadata that is an array this suite can be used instead:
     const std::vector<u64>& get_u64_array(std::string_view key) const;
     const std::vector<i64>& get_i64_array(std::string_view key) const;

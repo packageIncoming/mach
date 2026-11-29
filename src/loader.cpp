@@ -782,6 +782,15 @@ const std::vector<std::string_view>& GGUF_File::get_string_array(std::string_vie
     return it->second.array_string_vals;
 }
 
+//  public helpers for getting tensors
+const Tensor* GGUF_File::try_get_tensor(std::string key) 
+{
+    auto it = tensor_map.find(key);
+    if (it == tensor_map.end()) return nullptr;
+
+    return &it->second;
+}
+
 //  public helpers for getting metadata
 std::optional<std::string_view> GGUF_File::try_get_string(std::string_view key) const
 {

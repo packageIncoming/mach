@@ -2,6 +2,14 @@
 
 #include "loader.hpp"
 #include "mach_tokenizer.hpp"
+#include <stdexcept>
+#include "shared.hpp"
+
+struct MachineException: std::runtime_error
+{
+    using std::runtime_error::runtime_error;
+};
+
 class Machine 
 {
     private:
@@ -17,10 +25,25 @@ class Machine
         return file;
     }
 
+    const Tensor* try_get_tensor(std::string tensor_key){return file.try_get_tensor(tensor_key);}
+    const Tensor* get_tensor(std::string tensor_key)    //  get-or-except
+    {
+        const Tensor* t = file.try_get_tensor(tensor_key);
+        if (t == nullptr)
+        {
+            throw MachineException("mach: expected " +tensor_key +" tensor, not found\n");
+        }
+        return t;
+    }
+    std::span<const float> tensor_row_to_floats(const Tensor& tensor, int row);
+
+    double dot_prod(std::span<const float> a, std::span<const float> b);
+
     public:
 
     Machine(std::string file_path): file(file_path),tokenizer(require_ready(file)) {}
     void print_weights(){file.print_weights();}
     std::vector<i32> encode(std::string_view text) const { return tokenizer.encode(text);};
     std::string_view decode(i32 id) const {return tokenizer.decode(id);};
+    std::vector<std::string> generate(std::string prompt, int n_toks);
 };

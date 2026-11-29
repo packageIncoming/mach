@@ -13,21 +13,6 @@ void print_help(bool error) {
         ;
 }
 
-void generate(Machine& machine,  std::string prompt, int n_toks)
-{
-    //  generate the token:
-    //  tokenize the prompt
-    std::vector<i32> prompt_tokens = tokenizer.encode(prompt);
-    //  get the embedding of the last token, x
-    i32 last_tok = *prompt_tokens.end();
-    
-    //  calculate h = RMSNorm(x) * output_norm.weight
-    //  calculate score for each token of the vocab s_v = (row v ) * h for v=0 to V-1
-    //  get next token, v, which is the token with the highest score
-    //  decode(v) and output to stdout
-
-}
-
 int main(int argc, char *argv[]) {
     //  parse args
     Args args{};
@@ -53,7 +38,7 @@ int main(int argc, char *argv[]) {
             return 2;
         }
         std::cerr << "mach: prompt: " << encoding.size() << " tokens\n";
-        generate(machine,args.prompt.value(),args.n_tokens);
+        machine.generate(args.prompt.value(),args.n_tokens);
     }
     catch (const std::exception& e) {
         if (*e.what() != '\0') {
