@@ -307,5 +307,6 @@ class GGUF_File
 
     long get_vocab_size() {return vocab_size;}
     long get_embd(){ return embedding_length;}
+    long get_block_count(){ return block_count;}
     double get_rms_epsilon() const { return attention_layer_norm_rms_epsilon;}
 };
