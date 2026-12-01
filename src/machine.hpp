@@ -42,6 +42,12 @@ class Machine
     float dot_prod(std::span<const float> a, std::span<const float> b);
     std::vector<float> rms_norm(std::span<const float> vec, std::span<const float> weights, float eps);
 
+    //  performs multiplication between a 2D tensor [r,c] and 1D vector [1,c];
+    //   c of vector must match c of matrix throws MachineException if not;
+    //  puts the results into dest
+    void tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec, std::vector<float>& dest );  
+
+    
 
     public:
 
