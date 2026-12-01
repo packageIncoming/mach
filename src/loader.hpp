@@ -308,5 +308,14 @@ class GGUF_File
     long get_vocab_size() {return vocab_size;}
     long get_embd(){ return embedding_length;}
     long get_block_count(){ return block_count;}
+    
+    long get_d() {return attention_key_length;}
+    long get_k() {return attention_head_count_kv;}
+    long get_f() {return feed_forward_length;}
+    long get_v() {return vocab_size;}
+    long get_h() {return attention_head_count;}
+    long get_e() {return embedding_length;}
+    long get_n() {return block_count;}
+
     double get_rms_epsilon() const { return attention_layer_norm_rms_epsilon;}
 };

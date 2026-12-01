@@ -2,6 +2,7 @@
 #include <concepts>
 #include <cstdint>
 #include <limits>
+#include <cmath>
 
 //  aliases:
 using u64 = uint64_t;
@@ -39,4 +40,9 @@ constexpr T bits(T data, unsigned lo, unsigned hi)
     if (hi<lo || hi > maxbits) return T{0};  //  invalid
     if (hi == maxbits && lo == 0) return data;
     return (data >> lo) & ((T{1} << (hi-lo+1)) - 1);
+}
+
+inline float silu(float z)
+{
+    return z / (1.0f + expf(-z));
 }
