@@ -197,6 +197,8 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
             std::vector<float> o;
             std::vector<float> o2;
             std::vector<float> scores(tok_num+1,0);
+            // get llama.rope.freq_base
+            float rope_freq_base = static_cast<float>(file.get_rope_freq_base());
             
             //  the first step: the attention layer
             h = rms_norm(res_stream,tensor_1d_to_floats(*get_tensor(prefix + "attn_norm.weight")),eps);
@@ -215,8 +217,48 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
             // v = attn_v_weight h
             v.resize(Hkv*D);
             tensor_2d_vec_mul(*attn_v_weight,h,v);
-            //  
-            // rotate q and k by the position p (rope base; rope_freqs_weight if any) (LATER)
+            // rotate q and k by the position p (rope base; rope_freqs_weight if any) 
+            const Tensor* rope_freqs_weight = try_get_tensor("rope_freqs.weight");
+            std::span<const float> rfw_vec;
+            if (rope_freqs_weight!= nullptr)
+            {
+                rfw_vec = tensor_1d_to_floats(*rope_freqs_weight);
+            }
+            //  rotate q
+            for(int head_num = 0; head_num < H; ++head_num)
+            {
+                for (int i=0;i<D/2;++i)
+                {
+                    float theta = tok_num * std::pow(rope_freq_base,-2.0f*i / D); 
+                    if (rope_freqs_weight != nullptr) 
+                    {
+                        theta /= rfw_vec[i];
+                    }
+                    float a = q[head_num * D  + 2*i];
+                    float b = q[head_num * D + 2*i + 1];
+                    q[head_num * D + 2*i] = a * std::cos(theta) - (b*std::sin(theta));
+                    q[head_num * D  + 2*i+1] = a * std::sin(theta) + (b*std::cos(theta));
+    
+                }
+            }
+            //  rotate k
+            for(int hkv_num = 0; hkv_num < Hkv; ++hkv_num)
+            {
+
+                for (int i=0;i<D/2;++i)
+                {
+                    float theta = tok_num * std::pow(rope_freq_base,-2.0f*i / D); 
+                    if (rope_freqs_weight != nullptr) 
+                    {
+                        theta /= rfw_vec[i];
+                    }
+                    float a = k[hkv_num * D +2*i];
+                    float b = k[hkv_num * D + 2*i + 1];
+                    k[hkv_num * D +2*i] = a * std::cos(theta) - (b*std::sin(theta));
+                    k[hkv_num * D +2*i+1] = a * std::sin(theta) + (b*std::cos(theta));
+    
+                }
+            }
             int r = H / Hkv;
             o.resize(H*D);
             //  for each head...

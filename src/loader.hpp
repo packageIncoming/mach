@@ -316,6 +316,7 @@ class GGUF_File
     long get_h() {return attention_head_count;}
     long get_e() {return embedding_length;}
     long get_n() {return block_count;}
-
+    
+    double get_rope_freq_base() {return rope_freq_base;}
     double get_rms_epsilon() const { return attention_layer_norm_rms_epsilon;}
 };
