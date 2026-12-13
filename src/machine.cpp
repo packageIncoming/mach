@@ -168,19 +168,23 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
     std::vector<i32> tok_ids = encode(prompt);
     //  get token_embd.weight:
     const Tensor* token_embd_weight = get_tensor("token_embd.weight");
-    //  get the embedding of tok_p, x_p
-    for(size_t i =0; i < tok_ids.size(); ++i)
+    //  k and v for every layer and word: [layer][word] -> Hkv*D floats
+    std::vector<std::vector<std::vector<float>>> k_store(N, std::vector<std::vector<float>>(tok_ids.size()));
+    std::vector<std::vector<std::vector<float>>> v_store(N, std::vector<std::vector<float>>(tok_ids.size()));
+
+    for(size_t tok_num =0; tok_num < tok_ids.size(); ++tok_num)
     {
-        i32 tok_id = tok_ids[i];
+        i32 tok_id = tok_ids[tok_num];
         // get embedding of this token:
         std::span<const float> tok_embd = tensor_row_to_floats(*token_embd_weight, tok_id);
         //  copy the embedding into its own vector, res_stream, which will be modified in attention&feed-forward steps:
         //  res_stream = residual stream of the token
         std::vector<float> res_stream(tok_embd.begin(),tok_embd.end());
         //  for each layer perform the following:
-        for(int j =0; j < N; ++j)
+        for(int layer_num =0; layer_num < N; ++layer_num)
         {
-            std::string prefix = "blk." + std::to_string(j) + ".";
+            std::string prefix = "blk." + std::to_string(layer_num) + ".";
+
             std::vector<float> h;
             std::vector<float> g;
             std::vector<float> u;
@@ -188,10 +192,11 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
             std::vector<float> m2;
 
             std::vector<float> q;
-            std::vector<float> k;
-            std::vector<float> v;
+            std::vector<float>& k = k_store[layer_num][tok_num];
+            std::vector<float>& v = v_store[layer_num][tok_num];
             std::vector<float> o;
             std::vector<float> o2;
+            std::vector<float> scores(tok_num+1,0);
             
             //  the first step: the attention layer
             h = rms_norm(res_stream,tensor_1d_to_floats(*get_tensor(prefix + "attn_norm.weight")),eps);
@@ -211,22 +216,52 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
             v.resize(Hkv*D);
             tensor_2d_vec_mul(*attn_v_weight,h,v);
             //  
-            // rotate q and k by the position p (rope base; rope_freqs_weight if any)
-            // o = attention of q over the keys and values of positions 0 .. p
-            // x = x+ attn_output_weight o
+            // rotate q and k by the position p (rope base; rope_freqs_weight if any) (LATER)
             int r = H / Hkv;
             o.resize(H*D);
             //  for each head...
             for(int head_num =0; head_num< H;++head_num)
             {
-                //  copy D numbers from v starting at (head_num/r)*D
-                //  into o, starting at head_num*D
-                
-                std::copy(
-                    v.begin()+(head_num/r * D),
-                    v.begin()+(head_num/r*D)+D,
-                    o.begin()+(head_num*D)
-                );
+                //  get the score per word on this layer (relevance basically)
+                for(size_t word_idx=0; word_idx<= tok_num; ++word_idx)
+                {
+                    scores[word_idx] = dot_prod(
+                        std::span<const float>(q).subspan(head_num * D, D), //  q chunk
+                        std::span<const float>(k_store[layer_num][word_idx]).subspan((head_num / r) * D, D) //  k chunk of other word
+                    ) / std::sqrt(static_cast<float>(D));
+                }
+                //// Apply softmax:
+                //  subtract the max first so exp can't overflow
+                float max_score = scores[0];
+                for(size_t s = 1; s <= tok_num; ++s)
+                {
+                    if (scores[s] > max_score) max_score = scores[s];
+                }
+                //  e^x and the sum
+                float sum = 0.0f;
+                for(size_t s = 0; s <= tok_num; ++s)
+                {
+                    scores[s] = std::exp(scores[s] - max_score);
+                    sum += scores[s];
+                }
+                //  divide by the sum
+                for(size_t s = 0; s <= tok_num; ++s)
+                {
+                    scores[s] /= sum;
+                }
+                //  update o's chunks with the scored v chunks
+                //  o chunk = sum over words of share * that word's v chunk
+                const size_t o_start = head_num * D;
+                const size_t v_start = (head_num / r) * D;
+                std::fill(o.begin() + o_start, o.begin() + o_start + D, 0.0f);
+                for(size_t word_idx = 0; word_idx <= tok_num; ++word_idx)
+                {
+                    const std::vector<float>& v_word = v_store[layer_num][word_idx];
+                    for(long d = 0; d < D; ++d)
+                    {
+                        o[o_start + d] += scores[word_idx] * v_word[v_start + d];
+                    }
+                }
             }
             o2.resize(E);
             tensor_2d_vec_mul(*attn_output_weight, o, o2);
@@ -246,7 +281,7 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
             const Tensor* ffn_up_weight = get_tensor(prefix + "ffn_up.weight");
             u.resize(F);
             tensor_2d_vec_mul(*ffn_up_weight,h,u);
-            //  calculate m where m_i = SiLU(g_i) * u_i fr i from 0 to F-1
+            //  calculate m where m_i = SiLU(g_i) * u_i fr tok_num from 0 to F-1
             m.resize(F);
             for(int k=0;k<F;++k)
             {
@@ -263,7 +298,7 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
             }
         }
         // for the last position only:
-        if (i == tok_ids.size()-1)
+        if (tok_num == tok_ids.size()-1)
         {
             // h = rms_norm(x_p) * output_norm_weight
             std::vector<float> h = rms_norm(res_stream,tensor_1d_to_floats(*get_tensor("output_norm.weight")),eps);
@@ -283,12 +318,12 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
             // print the top one
             int next_tok = -1;
             int best_score = -1;
-            for(long i = 0; i< V; ++i)
+            for(long tok_num = 0; tok_num< V; ++tok_num)
             {
-                double score = logits[i];
+                double score = logits[tok_num];
                 if (next_tok == -1 || score > best_score)
                 {
-                    next_tok = i;
+                    next_tok = tok_num;
                     best_score = score;
                 }
             }
