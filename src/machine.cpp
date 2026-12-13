@@ -1,11 +1,14 @@
 #include "machine.hpp"
 #include "loader.hpp"
+#include "shared.hpp"
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <string>
 
 
-std::span<const float> Machine::tensor_row_to_floats(const Tensor& tensor, int row) {
+std::span<const float> Machine::tensor_row_to_floats(const Tensor& tensor, int row)
+{
     if (tensor.n_dimensions != 2) {
         throw MachineException(
             "unexpected dimension count, expected 2 got " + std::to_string(tensor.n_dimensions) + "\n"
@@ -40,7 +43,27 @@ std::span<const float> Machine::tensor_row_to_floats(const Tensor& tensor, int r
     );
 }
 
-std::span<const float> Machine::tensor_1d_to_floats(const Tensor& tensor) {
+std::vector<std::span<const float>> Machine::tensor_to_2d_arr(const Tensor& tensor)
+{
+    std::vector<std::span<const float>> out;
+    if (tensor.n_dimensions != 2) {
+        throw MachineException(
+            "unexpected dimension count, expected 2 got " + std::to_string(tensor.n_dimensions) + "\n"
+        );
+    }
+
+    const int r_count = tensor.dims[1];
+
+    for(int i=0; i < r_count; ++i)
+    {
+        out.push_back(tensor_row_to_floats(tensor,i));
+    }
+    return out;
+}
+
+
+std::span<const float> Machine::tensor_1d_to_floats(const Tensor& tensor) 
+{
     if (tensor.n_dimensions != 1) {
         throw MachineException(
             "unexpected dimension count, expected 1 got " + std::to_string(tensor.n_dimensions) + "\n"
@@ -129,62 +152,152 @@ void Machine::tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec
 // generate n_toks tokens
 std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
 {
-    long V = file.get_v();
-    long E = file.get_e();
+    (void)n_toks;   //  make compiler happy for now
+    long V = file.get_v();  //  vocab
+    long E = file.get_e();  //  embd
     long N = file.get_n();
     long F = file.get_f();
+    long H = file.get_h();  //  heads
+    long Hkv = file.get_hkv();  //  kv heads
+    long D = file.get_d();  //  dim
+
     float eps = file.get_rms_epsilon();
     std::vector<std::string> out;
 
     //  tokenize the prompt
     std::vector<i32> tok_ids = encode(prompt);
-    i32 last_tok = tok_ids[tok_ids.size()-1];
     //  get token_embd.weight:
     const Tensor* token_embd_weight = get_tensor("token_embd.weight");
     //  get the embedding of tok_p, x_p
-    for(int i =0; i< tok_ids.size(); ++i)
+    for(size_t i =0; i < tok_ids.size(); ++i)
     {
         i32 tok_id = tok_ids[i];
         // get embedding of this token:
-        std::span<const float> x = tensor_row_to_floats(*token_embd_weight, tok_id);
+        std::span<const float> tok_embd = tensor_row_to_floats(*token_embd_weight, tok_id);
+        //  copy the embedding into its own vector, res_stream, which will be modified in attention&feed-forward steps:
+        //  res_stream = residual stream of the token
+        std::vector<float> res_stream(tok_embd.begin(),tok_embd.end());
         //  for each layer perform the following:
         for(int j =0; j < N; ++j)
         {
             std::string prefix = "blk." + std::to_string(j) + ".";
+            std::vector<float> h;
+            std::vector<float> g;
+            std::vector<float> u;
+            std::vector<float> m;
+            std::vector<float> m2;
+
+            std::vector<float> q;
+            std::vector<float> k;
+            std::vector<float> v;
+            std::vector<float> o;
+            std::vector<float> o2;
+            
             //  the first step: the attention layer
+            h = rms_norm(res_stream,tensor_1d_to_floats(*get_tensor(prefix + "attn_norm.weight")),eps);
+
+            const Tensor* attn_q_weight = get_tensor(prefix+"attn_q.weight");
+            const Tensor* attn_k_weight = get_tensor(prefix+"attn_k.weight");
+            const Tensor* attn_v_weight = get_tensor(prefix+"attn_v.weight");
+            const Tensor* attn_output_weight = get_tensor(prefix+"attn_output.weight");
+            
             // q=  attn_q_weight  h
-            // k = blkattn_k_weight  h
+            q.resize(H*D);
+            tensor_2d_vec_mul(*attn_q_weight,h,q);
+            // k = attn_k_weight  h
+            k.resize(Hkv * D);
+            tensor_2d_vec_mul(*attn_k_weight,h,k);
             // v = attn_v_weight h
+            v.resize(Hkv*D);
+            tensor_2d_vec_mul(*attn_v_weight,h,v);
+            //  
             // rotate q and k by the position p (rope base; rope_freqs_weight if any)
             // o = attention of q over the keys and values of positions 0 .. p
             // x = x+ attn_output_weight o
-            // h = rms_norm(x) * ffn_norm_weight
-            // g = ffn_gate_weight h
-            // u  = ffn_up_weight 
-            // x = x + ffn_down_weight (SiLU(g) * u)
+            int r = H / Hkv;
+            o.resize(H*D);
+            //  for each head...
+            for(int head_num =0; head_num< H;++head_num)
+            {
+                //  copy D numbers from v starting at (head_num/r)*D
+                //  into o, starting at head_num*D
+                
+                std::copy(
+                    v.begin()+(head_num/r * D),
+                    v.begin()+(head_num/r*D)+D,
+                    o.begin()+(head_num*D)
+                );
+            }
+            o2.resize(E);
+            tensor_2d_vec_mul(*attn_output_weight, o, o2);
+            //  res_stream += attn_output.weight  times o
+            for(int idx=0; idx < E; ++idx)
+            {
+                res_stream[idx] += o2[idx];
+            }
 
             //  the second step the feed-forward layer
-            std::vector<float> h_ffn = rms_norm(x,tensor_1d_to_floats(*get_tensor(prefix + "ffn_norm.weight")),eps);
+            h = rms_norm(res_stream,tensor_1d_to_floats(*get_tensor(prefix + "ffn_norm.weight")),eps);
             //  g = ffn_gate.weight times h
-            std::vector<float> g;
             const Tensor* ffn_gate_weight = get_tensor(prefix + "ffn_gate.weight");
-            g.resize(ffn_gate_weight->dims[1]);
-            tensor_2d_vec_mul(*ffn_gate_weight,h_ffn,g);
+            g.resize(F);
+            tensor_2d_vec_mul(*ffn_gate_weight,h,g);
             //  u = ffn_up.weight times h
-            std::vector<float> u;
             const Tensor* ffn_up_weight = get_tensor(prefix + "ffn_up.weight");
-            u.resize(ffn_up_weight->dims[1]);
-            tensor_2d_vec_mul(*ffn_up_weight,h_ffn,u);
+            u.resize(F);
+            tensor_2d_vec_mul(*ffn_up_weight,h,u);
             //  calculate m where m_i = SiLU(g_i) * u_i fr i from 0 to F-1
-
-
+            m.resize(F);
+            for(int k=0;k<F;++k)
+            {
+                m[k] = silu(g[k]) * u[k];
+            }
+            //  then set m2 = m * ffn_down.weight (mat-vec mult)
+            m2.resize(E);
+            const Tensor* ffn_down_weight = get_tensor(prefix + "ffn_down.weight");
+            tensor_2d_vec_mul(*ffn_down_weight, m, m2);
+            //  now add to the residual stream
+            for(int k =0; k< E;++k)
+            {
+                res_stream[k] += m2[k];
+            }
         }
         // for the last position only:
         if (i == tok_ids.size()-1)
         {
-            // h = rms_norm(x) * outtput_norm_weight
+            // h = rms_norm(x_p) * output_norm_weight
+            std::vector<float> h = rms_norm(res_stream,tensor_1d_to_floats(*get_tensor("output_norm.weight")),eps);
             // logits = output_weight h [token_embd_weight when absent]
+            std::vector<float> logits(V,0.0f);
+            const Tensor* output_weight = try_get_tensor("output.weight");
+            if (output_weight!= nullptr)
+            {
+                //  output.weight exists use that
+                tensor_2d_vec_mul(*output_weight, h, logits);                
+            }
+            else
+            {
+                //  default to token_embd.weight instead
+                tensor_2d_vec_mul(*token_embd_weight,h,logits);
+            }
             // print the top one
+            int next_tok = -1;
+            int best_score = -1;
+            for(long i = 0; i< V; ++i)
+            {
+                double score = logits[i];
+                if (next_tok == -1 || score > best_score)
+                {
+                    next_tok = i;
+                    best_score = score;
+                }
+            }
+            //  decode(v) and output to stdout
+            if (n_toks>0)
+            {
+                std::cout <<  tokenizer.decode(next_tok);
+            }
+            std::cout << std::endl;
         }
     }
     

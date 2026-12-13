@@ -37,6 +37,8 @@ class Machine
     }
     std::span<const float> tensor_row_to_floats(const Tensor& tensor, int row);
     std::span<const float> tensor_1d_to_floats(const Tensor& tensor);
+    //  Turns a 2D Tensor into a 2D vector of spans for easier use
+    std::vector<std::span<const float>> tensor_to_2d_arr(const Tensor& tensor);
 
 
     float dot_prod(std::span<const float> a, std::span<const float> b);

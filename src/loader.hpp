@@ -310,7 +310,7 @@ class GGUF_File
     long get_block_count(){ return block_count;}
     
     long get_d() {return attention_key_length;}
-    long get_k() {return attention_head_count_kv;}
+    long get_hkv() {return attention_head_count_kv;}
     long get_f() {return feed_forward_length;}
     long get_v() {return vocab_size;}
     long get_h() {return attention_head_count;}
