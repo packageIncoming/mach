@@ -149,6 +149,21 @@ void Machine::tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec
     }
 }
 
+int Machine::choose_token(std::vector<float>& logits)
+{
+    int next_tok = -1;
+    float best_score = -1;
+    for(long tok_num = 0; tok_num< file.get_v(); ++tok_num)
+    {
+        double score = logits[tok_num];
+        if (next_tok == -1 || score > best_score)
+        {
+            next_tok = tok_num;
+            best_score = score;
+        }
+    }
+}
+
 // generate n_toks tokens
 std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
 {

@@ -15,13 +15,19 @@ struct MachineException: std::runtime_error
 class Machine 
 {
     private:
+    //////////////////////////////
+    //////  ATTRIBUTES
     GGUF_File file;
     MachTokenizer tokenizer;
     std::unordered_set<i32> end_of_generation_tok_ids;
     std::unordered_set<std::string_view> eog_toks = {"<|endoftext|>",
         "<|im_end|>","<|end_of_text|>","<|eot_id|>","<|eom_id|>"};
     long context_length;
-
+    //////////////////////////////
+    ////// METHODS
+    //////////////////////////////
+    //  Used by constructor to require the GGUF file be ready to conitnue with constructor; throws an empty runtime error
+    //      to short-circuit on not ready
     static GGUF_File& require_ready(GGUF_File& file)
     {
         if (!file.ready()) {
@@ -30,8 +36,9 @@ class Machine
         }
         return file;
     }
-
+    //  Attempts to get a tensor by key, returns nullptr if not found; use for when tensor is optional
     const Tensor* try_get_tensor(std::string tensor_key){return file.try_get_tensor(tensor_key);}
+    //  Attempts to get a tensor by key, throws MachineException on fail; use for when the tensor is needed
     const Tensor* get_tensor(std::string tensor_key)    //  get-or-except
     {
         const Tensor* t = file.try_get_tensor(tensor_key);
@@ -41,27 +48,31 @@ class Machine
         }
         return t;
     }
+    //  Gets the [row]th row of floats from a tensor
     std::span<const float> tensor_row_to_floats(const Tensor& tensor, int row);
+    //  Turns a 1-dimensional tensor into a span of floats
     std::span<const float> tensor_1d_to_floats(const Tensor& tensor);
     //  Turns a 2D Tensor into a 2D vector of spans for easier use
     std::vector<std::span<const float>> tensor_to_2d_arr(const Tensor& tensor);
-
-
+    //  Get the dot product as a float between two float spans
     float dot_prod(std::span<const float> a, std::span<const float> b);
+    //  RMSNorm of vec multiplied by weights 
     std::vector<float> rms_norm(std::span<const float> vec, std::span<const float> weights, float eps);
-
     //  performs multiplication between a 2D tensor [r,c] and 1D vector [1,c];
     //   c of vector must match c of matrix throws MachineException if not;
     //  puts the results into dest
     void tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec, std::vector<float>& dest ); 
-    
+    //  Checks if a token ID is an EOG token
     bool is_end_of_generation_tok_id(i32 tok_id)
     {
         return end_of_generation_tok_ids.contains(tok_id);
     }
+    //  Chooses a token ID from the logits vector; generates a random number and selects
+    int choose_token(std::vector<float>& logits);
+
 
     public:
-
+    //  Constructor, makes a Machine instance from a GGUF File 
     Machine(std::string file_path): file(file_path),tokenizer(require_ready(file)) {
         //  fill in end_of_generation_tok_ids 
         // <|endoftext|>   <|im_end|>   <|end_of_text|>   <|eot_id|>   <|eom_id|>
@@ -90,8 +101,13 @@ class Machine
         context_length = file.get_context_length();
     }
     void print_weights(){file.print_weights();}
+    //  Encode text into a vector of token IDs
     std::vector<i32> encode(std::string_view text) const { return tokenizer.encode(text);};
+    //  Decode a single ID into a string
     std::string_view decode(i32 id) const {return tokenizer.decode(id);};
+    //  Generates N tokens of output from an input prompt
     std::vector<std::string> generate(std::string prompt, int n_toks);
+
+    //  Getters
     long get_context_length(){return context_length;}
 };
