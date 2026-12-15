@@ -1,7 +1,10 @@
 #pragma once
 #include <array>
+#include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -9,15 +12,30 @@
 class Args
 {
 private:
-    using ValueHandler = int (Args::*)(std::string_view);
+    using Handler = int (Args::*)(std::string_view val, std::string_view flag);
 
-    struct ValueOption
+    struct Option
     {
         std::string_view flag;
-        ValueHandler handler;
+        std::string_view value_name;
+        std::string_view help;
+        Handler handler;
     };
 
-
+    //  the one table that drives both parsing and --help
+    static const std::array<Option, 7>& options()
+    {
+        static constexpr std::array<Option, 7> table = {{
+            {"-m",      "MODEL", "Path to the GGUF model file",                                   &Args::set_model},
+            {"-p",      "TEXT",  "Prompt text (optional)",                                        &Args::set_prompt},
+            {"-n",      "N",     "Number of tokens to generate (default: 128)",                   &Args::set_n_tokens},
+            {"--temp",  "T",     "Temperature, 0 = greedy (default: 0)",                          &Args::set_temp},
+            {"--top-k", "K",     "Keep the K most likely tokens, 0 = off (default: 0)",           &Args::set_top_k},
+            {"--top-p", "P",     "Keep the smallest set reaching probability P, 1 = off (default: 1)", &Args::set_top_p},
+            {"-s",      "SEED",  "Seed for the sampler (default: 0)",                             &Args::set_seed},
+        }};
+        return table;
+    }
 
     static int usage_error(const std::string& msg)
     {
@@ -25,42 +43,96 @@ private:
         return 2;
     }
 
+    static int invalid(std::string_view val, std::string_view flag)
+    {
+        return usage_error("invalid value '" + std::string(val) + "' for " + std::string(flag));
+    }
+
     static bool is_option(std::string_view arg)
     {
         return arg.size() > 1 && arg[0] == '-';
     }
 
-    int set_model(std::string_view val)
+    static bool is_digit(char c) { return c >= '0' && c <= '9'; }
+
+    //  decimal digits only, 0 to max
+    static bool parse_uint(std::string_view val, uint64_t max, uint64_t& out)
+    {
+        if (val.empty()) return false;
+        for (char c : val)
+            if (!is_digit(c)) return false;
+
+        const char* last = val.data() + val.size();
+        auto [end, ec] = std::from_chars(val.data(), last, out);
+        return ec == std::errc() && end == last && out <= max;
+    }
+
+    //  digits with at most one '.', optional exponent; finite and lo to hi
+    static bool parse_decimal(std::string_view val, float lo, float hi, float& out)
+    {
+        //  starting on a digit or '.' rules out signs, spaces, nan and inf
+        if (val.empty() || !(is_digit(val[0]) || val[0] == '.')) return false;
+
+        const char* last = val.data() + val.size();
+        auto [end, ec] = std::from_chars(val.data(), last, out);
+        if (ec != std::errc() || end != last) return false;
+        if (!std::isfinite(out) || out < lo || out > hi) return false;
+
+        //  a nonzero number that rounded to 0 is too small for a float
+        if (out == 0.0f)
+            for (char c : val)
+            {
+                if (c == 'e' || c == 'E') break;
+                if (c >= '1' && c <= '9') return false;
+            }
+        return true;
+    }
+
+    int set_model(std::string_view val, std::string_view)
     {
         machine = val;
         return 0;
     }
 
-    int set_prompt(std::string_view val)
+    int set_prompt(std::string_view val, std::string_view)
     {
         prompt = std::string(val);
         return 0;
     }
 
-    int set_n_tokens(std::string_view val)
+    int set_n_tokens(std::string_view val, std::string_view flag)
     {
-        if (val.empty())
-            return usage_error("invalid value '' for -n");
+        uint64_t v = 0;
+        if (!parse_uint(val, 2147483647ULL, v)) return invalid(val, flag);
+        n_tokens = static_cast<int>(v);
+        return 0;
+    }
 
-        uint64_t acc = 0;
-        constexpr uint64_t MAX_N = 2147483647ULL;
+    int set_top_k(std::string_view val, std::string_view flag)
+    {
+        uint64_t v = 0;
+        if (!parse_uint(val, 2147483647ULL, v)) return invalid(val, flag);
+        top_k = static_cast<int>(v);
+        return 0;
+    }
 
-        for (char c : val)
-        {
-            if (c < '0' || c > '9')
-                return usage_error("invalid value '" + std::string(val) + "' for -n");
+    int set_seed(std::string_view val, std::string_view flag)
+    {
+        uint64_t v = 0;
+        if (!parse_uint(val, 4294967295ULL, v)) return invalid(val, flag);
+        seed = static_cast<uint32_t>(v);
+        return 0;
+    }
 
-            acc = acc * 10 + static_cast<uint64_t>(c - '0');
-            if (acc > MAX_N)
-                return usage_error("invalid value '" + std::string(val) + "' for -n");
-        }
+    int set_temp(std::string_view val, std::string_view flag)
+    {
+        if (!parse_decimal(val, 0.0f, std::numeric_limits<float>::max(), temp)) return invalid(val, flag);
+        return 0;
+    }
 
-        n_tokens = static_cast<int>(acc);
+    int set_top_p(std::string_view val, std::string_view flag)
+    {
+        if (!parse_decimal(val, 0.0f, 1.0f, top_p)) return invalid(val, flag);
         return 0;
     }
 
@@ -69,17 +141,31 @@ public:
     std::string machine;
     std::optional<std::string> prompt = std::nullopt;
     int n_tokens = 128;
+    float temp = 0.0f;
+    int top_k = 0;
+    float top_p = 1.0f;
+    uint32_t seed = 0;
 
     Args() = default;
+
+    static void print_usage(std::ostream& out)
+    {
+        auto line = [&out](std::string left, std::string_view help)
+        {
+            if (left.size() < 18) left.resize(18, ' ');
+            out << '\t' << left << ": " << help << '\n';
+        };
+
+        out << "mach: LLM inference engine for CPU execution.\n"
+            << "Options:\n";
+        for (const auto& opt : options())
+            line(std::string(opt.flag) + " " + std::string(opt.value_name), opt.help);
+        line("--help", "Print this help text");
+    }
 
     // returns nonzero on fail to parse args
     int parse(int argc, char* argv[])
     {
-        static constexpr std::array<ValueOption, 3> value_options = {{
-            {"-m", &Args::set_model},
-            {"-p", &Args::set_prompt},
-            {"-n", &Args::set_n_tokens},
-        }};
         for (int i = 1; i < argc; ++i)
         {
             std::string_view arg = argv[i];
@@ -90,26 +176,21 @@ public:
                 return 0;
             }
 
-            bool matched = false;
-            for (const auto& opt : value_options)
+            const Option* match = nullptr;
+            for (const auto& opt : options())
+                if (arg == opt.flag) match = &opt;
+
+            if (match == nullptr)
             {
-                if (arg == opt.flag)
-                {
-                    if (i + 1 >= argc)
-                        return usage_error("option " + std::string(opt.flag) + " needs a value");
-                    if (int rc = (this->*opt.handler)(argv[++i]); rc != 0)
-                        return rc;
-                    matched = true;
-                    break;
-                }
+                if (is_option(arg))
+                    return usage_error("unknown option '" + std::string(arg) + "'");
+                return usage_error("unexpected argument '" + std::string(arg) + "'");
             }
-            if (matched)
-                continue;
 
-            if (is_option(arg))
-                return usage_error("unknown option '" + std::string(arg) + "'");
-
-            return usage_error("unexpected argument '" + std::string(arg) + "'");
+            if (i + 1 >= argc)
+                return usage_error("option " + std::string(match->flag) + " needs a value");
+            if (int rc = (this->*match->handler)(argv[++i], match->flag); rc != 0)
+                return rc;
         }
 
         if (machine.empty() && !print_help)
