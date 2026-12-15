@@ -152,7 +152,6 @@ void Machine::tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec
 // generate n_toks tokens
 std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
 {
-    (void)n_toks;   //  make compiler happy for now
     long V = file.get_v();  //  vocab
     long E = file.get_e();  //  embd
     long N = file.get_n();
@@ -166,280 +165,232 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
 
     //  tokenize the prompt
     std::vector<i32> tok_ids = encode(prompt);
-    //  get token_embd.weight:
-    const Tensor* token_embd_weight = get_tensor("token_embd.weight");
-    //  k and v for every layer and word: [layer][word] -> Hkv*D floats
-    std::vector<std::vector<std::vector<float>>> k_store(N, std::vector<std::vector<float>>(tok_ids.size()));
-    std::vector<std::vector<std::vector<float>>> v_store(N, std::vector<std::vector<float>>(tok_ids.size()));
-
-    for(size_t tok_num =0; tok_num < tok_ids.size(); ++tok_num)
+    for (int tok_iter=0;tok_iter<n_toks;++tok_iter)
     {
-        i32 tok_id = tok_ids[tok_num];
-        // get embedding of this token:
-        std::span<const float> tok_embd = tensor_row_to_floats(*token_embd_weight, tok_id);
-        //  copy the embedding into its own vector, res_stream, which will be modified in attention&feed-forward steps:
-        //  res_stream = residual stream of the token
-        std::vector<float> res_stream(tok_embd.begin(),tok_embd.end());
-        //  for each layer perform the following:
-        for(int layer_num =0; layer_num < N; ++layer_num)
+
+        //  get token_embd.weight:
+        const Tensor* token_embd_weight = get_tensor("token_embd.weight");
+        //  k and v for every layer and word: [layer][word] -> Hkv*D floats
+        std::vector<std::vector<std::vector<float>>> k_store(N, std::vector<std::vector<float>>(tok_ids.size()));
+        std::vector<std::vector<std::vector<float>>> v_store(N, std::vector<std::vector<float>>(tok_ids.size()));
+        size_t tok_count = tok_ids.size();
+        for(size_t tok_num =0; tok_num < tok_count; ++tok_num)
         {
-            std::string prefix = "blk." + std::to_string(layer_num) + ".";
-
-            std::vector<float> h;
-            std::vector<float> g;
-            std::vector<float> u;
-            std::vector<float> m;
-            std::vector<float> m2;
-
-            std::vector<float> q;
-            std::vector<float>& k = k_store[layer_num][tok_num];
-            std::vector<float>& v = v_store[layer_num][tok_num];
-            std::vector<float> o;
-            std::vector<float> o2;
-            std::vector<float> scores(tok_num+1,0);
-            // get llama.rope.freq_base
-            float rope_freq_base = static_cast<float>(file.get_rope_freq_base());
-            
-            //  the first step: the attention layer
-            h = rms_norm(res_stream,tensor_1d_to_floats(*get_tensor(prefix + "attn_norm.weight")),eps);
-
-            const Tensor* attn_q_weight = get_tensor(prefix+"attn_q.weight");
-            const Tensor* attn_k_weight = get_tensor(prefix+"attn_k.weight");
-            const Tensor* attn_v_weight = get_tensor(prefix+"attn_v.weight");
-            const Tensor* attn_output_weight = get_tensor(prefix+"attn_output.weight");
-            
-            // q=  attn_q_weight  h
-            q.resize(H*D);
-            tensor_2d_vec_mul(*attn_q_weight,h,q);
-            // k = attn_k_weight  h
-            k.resize(Hkv * D);
-            tensor_2d_vec_mul(*attn_k_weight,h,k);
-            // v = attn_v_weight h
-            v.resize(Hkv*D);
-            tensor_2d_vec_mul(*attn_v_weight,h,v);
-            // rotate q and k by the position p (rope base; rope_freqs_weight if any) 
-            const Tensor* rope_freqs_weight = try_get_tensor("rope_freqs.weight");
-            std::span<const float> rfw_vec;
-            if (rope_freqs_weight!= nullptr)
+            i32 tok_id = tok_ids[tok_num];
+            // get embedding of this token:
+            std::span<const float> tok_embd = tensor_row_to_floats(*token_embd_weight, tok_id);
+            //  copy the embedding into its own vector, res_stream, which will be modified in attention&feed-forward steps:
+            //  res_stream = residual stream of the token
+            std::vector<float> res_stream(tok_embd.begin(),tok_embd.end());
+            //  for each layer perform the following:
+            for(int layer_num =0; layer_num < N; ++layer_num)
             {
-                rfw_vec = tensor_1d_to_floats(*rope_freqs_weight);
-            }
-            //  rotate q
-            for(int head_num = 0; head_num < H; ++head_num)
-            {
-                for (int i=0;i<D/2;++i)
+                std::string prefix = "blk." + std::to_string(layer_num) + ".";
+
+                std::vector<float> h;
+                std::vector<float> g;
+                std::vector<float> u;
+                std::vector<float> m;
+                std::vector<float> m2;
+
+                std::vector<float> q;
+                std::vector<float>& k = k_store[layer_num][tok_num];
+                std::vector<float>& v = v_store[layer_num][tok_num];
+                std::vector<float> o;
+                std::vector<float> o2;
+                std::vector<float> scores(tok_num+1,0);
+                // get llama.rope.freq_base
+                float rope_freq_base = static_cast<float>(file.get_rope_freq_base());
+                
+                //  the first step: the attention layer
+                h = rms_norm(res_stream,tensor_1d_to_floats(*get_tensor(prefix + "attn_norm.weight")),eps);
+
+                const Tensor* attn_q_weight = get_tensor(prefix+"attn_q.weight");
+                const Tensor* attn_k_weight = get_tensor(prefix+"attn_k.weight");
+                const Tensor* attn_v_weight = get_tensor(prefix+"attn_v.weight");
+                const Tensor* attn_output_weight = get_tensor(prefix+"attn_output.weight");
+                
+                // q=  attn_q_weight  h
+                q.resize(H*D);
+                tensor_2d_vec_mul(*attn_q_weight,h,q);
+                // k = attn_k_weight  h
+                k.resize(Hkv * D);
+                tensor_2d_vec_mul(*attn_k_weight,h,k);
+                // v = attn_v_weight h
+                v.resize(Hkv*D);
+                tensor_2d_vec_mul(*attn_v_weight,h,v);
+                // rotate q and k by the position p (rope base; rope_freqs_weight if any) 
+                const Tensor* rope_freqs_weight = try_get_tensor("rope_freqs.weight");
+                std::span<const float> rfw_vec;
+                if (rope_freqs_weight!= nullptr)
                 {
-                    float theta = tok_num * std::pow(rope_freq_base,-2.0f*i / D); 
-                    if (rope_freqs_weight != nullptr) 
+                    rfw_vec = tensor_1d_to_floats(*rope_freqs_weight);
+                }
+                //  rotate q
+                for(int head_num = 0; head_num < H; ++head_num)
+                {
+                    for (int i=0;i<D/2;++i)
                     {
-                        theta /= rfw_vec[i];
-                    }
-                    float a = q[head_num * D  + 2*i];
-                    float b = q[head_num * D + 2*i + 1];
-                    q[head_num * D + 2*i] = a * std::cos(theta) - (b*std::sin(theta));
-                    q[head_num * D  + 2*i+1] = a * std::sin(theta) + (b*std::cos(theta));
-    
-                }
-            }
-            //  rotate k
-            for(int hkv_num = 0; hkv_num < Hkv; ++hkv_num)
-            {
-
-                for (int i=0;i<D/2;++i)
-                {
-                    float theta = tok_num * std::pow(rope_freq_base,-2.0f*i / D); 
-                    if (rope_freqs_weight != nullptr) 
-                    {
-                        theta /= rfw_vec[i];
-                    }
-                    float a = k[hkv_num * D +2*i];
-                    float b = k[hkv_num * D + 2*i + 1];
-                    k[hkv_num * D +2*i] = a * std::cos(theta) - (b*std::sin(theta));
-                    k[hkv_num * D +2*i+1] = a * std::sin(theta) + (b*std::cos(theta));
-    
-                }
-            }
-            int r = H / Hkv;
-            o.resize(H*D);
-            //  for each head...
-            for(int head_num =0; head_num< H;++head_num)
-            {
-                //  get the score per word on this layer (relevance basically)
-                for(size_t word_idx=0; word_idx<= tok_num; ++word_idx)
-                {
-                    scores[word_idx] = dot_prod(
-                        std::span<const float>(q).subspan(head_num * D, D), //  q chunk
-                        std::span<const float>(k_store[layer_num][word_idx]).subspan((head_num / r) * D, D) //  k chunk of other word
-                    ) / std::sqrt(static_cast<float>(D));
-                }
-                //// Apply softmax:
-                //  subtract the max first so exp can't overflow
-                float max_score = scores[0];
-                for(size_t s = 1; s <= tok_num; ++s)
-                {
-                    if (scores[s] > max_score) max_score = scores[s];
-                }
-                //  e^x and the sum
-                float sum = 0.0f;
-                for(size_t s = 0; s <= tok_num; ++s)
-                {
-                    scores[s] = std::exp(scores[s] - max_score);
-                    sum += scores[s];
-                }
-                //  divide by the sum
-                for(size_t s = 0; s <= tok_num; ++s)
-                {
-                    scores[s] /= sum;
-                }
-                //  update o's chunks with the scored v chunks
-                //  o chunk = sum over words of share * that word's v chunk
-                const size_t o_start = head_num * D;
-                const size_t v_start = (head_num / r) * D;
-                std::fill(o.begin() + o_start, o.begin() + o_start + D, 0.0f);
-                for(size_t word_idx = 0; word_idx <= tok_num; ++word_idx)
-                {
-                    const std::vector<float>& v_word = v_store[layer_num][word_idx];
-                    for(long d = 0; d < D; ++d)
-                    {
-                        o[o_start + d] += scores[word_idx] * v_word[v_start + d];
+                        float theta = tok_num * std::pow(rope_freq_base,-2.0f*i / D); 
+                        if (rope_freqs_weight != nullptr) 
+                        {
+                            theta /= rfw_vec[i];
+                        }
+                        float a = q[head_num * D  + 2*i];
+                        float b = q[head_num * D + 2*i + 1];
+                        q[head_num * D + 2*i] = a * std::cos(theta) - (b*std::sin(theta));
+                        q[head_num * D  + 2*i+1] = a * std::sin(theta) + (b*std::cos(theta));
+        
                     }
                 }
-            }
-            o2.resize(E);
-            tensor_2d_vec_mul(*attn_output_weight, o, o2);
-            //  res_stream += attn_output.weight  times o
-            for(int idx=0; idx < E; ++idx)
-            {
-                res_stream[idx] += o2[idx];
-            }
-
-            //  the second step the feed-forward layer
-            h = rms_norm(res_stream,tensor_1d_to_floats(*get_tensor(prefix + "ffn_norm.weight")),eps);
-            //  g = ffn_gate.weight times h
-            const Tensor* ffn_gate_weight = get_tensor(prefix + "ffn_gate.weight");
-            g.resize(F);
-            tensor_2d_vec_mul(*ffn_gate_weight,h,g);
-            //  u = ffn_up.weight times h
-            const Tensor* ffn_up_weight = get_tensor(prefix + "ffn_up.weight");
-            u.resize(F);
-            tensor_2d_vec_mul(*ffn_up_weight,h,u);
-            //  calculate m where m_i = SiLU(g_i) * u_i fr tok_num from 0 to F-1
-            m.resize(F);
-            for(int k=0;k<F;++k)
-            {
-                m[k] = silu(g[k]) * u[k];
-            }
-            //  then set m2 = m * ffn_down.weight (mat-vec mult)
-            m2.resize(E);
-            const Tensor* ffn_down_weight = get_tensor(prefix + "ffn_down.weight");
-            tensor_2d_vec_mul(*ffn_down_weight, m, m2);
-            //  now add to the residual stream
-            for(int k =0; k< E;++k)
-            {
-                res_stream[k] += m2[k];
-            }
-        }
-        // for the last position only:
-        if (tok_num == tok_ids.size()-1)
-        {
-            // h = rms_norm(x_p) * output_norm_weight
-            std::vector<float> h = rms_norm(res_stream,tensor_1d_to_floats(*get_tensor("output_norm.weight")),eps);
-            // logits = output_weight h [token_embd_weight when absent]
-            std::vector<float> logits(V,0.0f);
-            const Tensor* output_weight = try_get_tensor("output.weight");
-            if (output_weight!= nullptr)
-            {
-                //  output.weight exists use that
-                tensor_2d_vec_mul(*output_weight, h, logits);                
-            }
-            else
-            {
-                //  default to token_embd.weight instead
-                tensor_2d_vec_mul(*token_embd_weight,h,logits);
-            }
-            // print the top one
-            int next_tok = -1;
-            int best_score = -1;
-            for(long tok_num = 0; tok_num< V; ++tok_num)
-            {
-                double score = logits[tok_num];
-                if (next_tok == -1 || score > best_score)
+                //  rotate k
+                for(int hkv_num = 0; hkv_num < Hkv; ++hkv_num)
                 {
-                    next_tok = tok_num;
-                    best_score = score;
+
+                    for (int i=0;i<D/2;++i)
+                    {
+                        float theta = tok_num * std::pow(rope_freq_base,-2.0f*i / D); 
+                        if (rope_freqs_weight != nullptr) 
+                        {
+                            theta /= rfw_vec[i];
+                        }
+                        float a = k[hkv_num * D +2*i];
+                        float b = k[hkv_num * D + 2*i + 1];
+                        k[hkv_num * D +2*i] = a * std::cos(theta) - (b*std::sin(theta));
+                        k[hkv_num * D +2*i+1] = a * std::sin(theta) + (b*std::cos(theta));
+        
+                    }
+                }
+                int r = H / Hkv;
+                o.resize(H*D);
+                //  for each head...
+                for(int head_num =0; head_num< H;++head_num)
+                {
+                    //  get the score per word on this layer (relevance basically)
+                    for(size_t word_idx=0; word_idx<= tok_num; ++word_idx)
+                    {
+                        scores[word_idx] = dot_prod(
+                            std::span<const float>(q).subspan(head_num * D, D), //  q chunk
+                            std::span<const float>(k_store[layer_num][word_idx]).subspan((head_num / r) * D, D) //  k chunk of other word
+                        ) / std::sqrt(static_cast<float>(D));
+                    }
+                    //// Apply softmax:
+                    //  subtract the max first so exp can't overflow
+                    float max_score = scores[0];
+                    for(size_t s = 1; s <= tok_num; ++s)
+                    {
+                        if (scores[s] > max_score) max_score = scores[s];
+                    }
+                    //  e^x and the sum
+                    float sum = 0.0f;
+                    for(size_t s = 0; s <= tok_num; ++s)
+                    {
+                        scores[s] = std::exp(scores[s] - max_score);
+                        sum += scores[s];
+                    }
+                    //  divide by the sum
+                    for(size_t s = 0; s <= tok_num; ++s)
+                    {
+                        scores[s] /= sum;
+                    }
+                    //  update o's chunks with the scored v chunks
+                    //  o chunk = sum over words of share * that word's v chunk
+                    const size_t o_start = head_num * D;
+                    const size_t v_start = (head_num / r) * D;
+                    std::fill(o.begin() + o_start, o.begin() + o_start + D, 0.0f);
+                    for(size_t word_idx = 0; word_idx <= tok_num; ++word_idx)
+                    {
+                        const std::vector<float>& v_word = v_store[layer_num][word_idx];
+                        for(long d = 0; d < D; ++d)
+                        {
+                            o[o_start + d] += scores[word_idx] * v_word[v_start + d];
+                        }
+                    }
+                }
+                o2.resize(E);
+                tensor_2d_vec_mul(*attn_output_weight, o, o2);
+                //  res_stream += attn_output.weight  times o
+                for(int idx=0; idx < E; ++idx)
+                {
+                    res_stream[idx] += o2[idx];
+                }
+
+                //  the second step the feed-forward layer
+                h = rms_norm(res_stream,tensor_1d_to_floats(*get_tensor(prefix + "ffn_norm.weight")),eps);
+                //  g = ffn_gate.weight times h
+                const Tensor* ffn_gate_weight = get_tensor(prefix + "ffn_gate.weight");
+                g.resize(F);
+                tensor_2d_vec_mul(*ffn_gate_weight,h,g);
+                //  u = ffn_up.weight times h
+                const Tensor* ffn_up_weight = get_tensor(prefix + "ffn_up.weight");
+                u.resize(F);
+                tensor_2d_vec_mul(*ffn_up_weight,h,u);
+                //  calculate m where m_i = SiLU(g_i) * u_i fr tok_num from 0 to F-1
+                m.resize(F);
+                for(int k=0;k<F;++k)
+                {
+                    m[k] = silu(g[k]) * u[k];
+                }
+                //  then set m2 = m * ffn_down.weight (mat-vec mult)
+                m2.resize(E);
+                const Tensor* ffn_down_weight = get_tensor(prefix + "ffn_down.weight");
+                tensor_2d_vec_mul(*ffn_down_weight, m, m2);
+                //  now add to the residual stream
+                for(int k =0; k< E;++k)
+                {
+                    res_stream[k] += m2[k];
                 }
             }
-            //  decode(v) and output to stdout
-            if (n_toks>0)
+            // for the last position only:
+            if (tok_num == tok_ids.size()-1)
             {
+                // h = rms_norm(x_p) * output_norm_weight
+                std::vector<float> h = rms_norm(res_stream,tensor_1d_to_floats(*get_tensor("output_norm.weight")),eps);
+                // logits = output_weight h [token_embd_weight when absent]
+                std::vector<float> logits(V,0.0f);
+                const Tensor* output_weight = try_get_tensor("output.weight");
+                if (output_weight!= nullptr)
+                {
+                    //  output.weight exists use that
+                    tensor_2d_vec_mul(*output_weight, h, logits);                
+                }
+                else
+                {
+                    //  default to token_embd.weight instead
+                    tensor_2d_vec_mul(*token_embd_weight,h,logits);
+                }
+                // print the top one
+                int next_tok = -1;
+                float best_score = -1;
+                for(long tok_num = 0; tok_num< V; ++tok_num)
+                {
+                    double score = logits[tok_num];
+                    if (next_tok == -1 || score > best_score)
+                    {
+                        next_tok = tok_num;
+                        best_score = score;
+                    }
+                }
+                //  decode(v) and output to stdout
                 std::cout <<  tokenizer.decode(next_tok);
+                std::cout.flush();
+                //  append that token and continue
+                tok_ids.push_back(next_tok);
+                //  if that was an end token then we end it here 
+                if (is_end_of_generation_tok_id(next_tok))
+                {
+                    std::cout << std::endl;
+                    return out;
+                }
+                //  if we have reached the context length end here
+                if (static_cast<long>(tok_ids.size()) == context_length)
+                {
+                    std::cout << std::endl;
+                    return out;
+                }
             }
-            std::cout << std::endl;
         }
     }
-    
+    std::cout << std::endl;
     return out;
 }
-
-//  generate n_toks tokens
-// std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
-// {
-//     long V = file.get_vocab_size();
-//     long E = file.get_embd();
-//     std::vector<std::string> out;
-
-//     //  tokenize the prompt
-//     std::vector<i32> prompt_tokens = encode(prompt);
-//     i32 last_tok = prompt_tokens[prompt_tokens.size()-1];
-//     //  get token_embd.weight:
-//     const Tensor* token_embd_weight = get_tensor("token_embd.weight");
-//     //  get the embedding of the last token, x
-//     std::span<const float> x = tensor_row_to_floats(*token_embd_weight, last_tok);
-
-    
-//     //  calculate h = RMSNorm(x) * output_norm.weight
-//     const Tensor* output_norm_weight = get_tensor("output_norm.weight");
-//     std::span<const float> norm_weight_vec = tensor_1d_to_floats(*output_norm_weight);
-//     std::vector<float> h = rms_norm(x, norm_weight_vec, file.get_rms_epsilon());
-//     //  calculate score for each token of the vocab s_v = (row v ) * h for v=0 to V-1
-//     //  get next token, v, which is the token with the highest score
-//     i32 next_tok = -1;
-//     double best_score = 0;
-
-//     //  if output.weight is present use it instead of token_embd.weight
-//     const Tensor*  output_matrix = token_embd_weight;
-//     if (try_get_tensor("output.weight") != nullptr)
-//     {
-//         //  exists; use it instead
-//         output_matrix = get_tensor("output.weight");
-//         //  make sure it is of shape [E,V]
-//         if (output_matrix->n_dimensions != 2)
-//         {
-//             throw MachineException("mach: output.weight present but dimensions != 2\n");
-//         }
-//         if (output_matrix->dims[0] != static_cast<u64>(E) || output_matrix->dims[1] != static_cast<u64>(V))
-//         {
-//             throw MachineException("mach: output.weight present but wrong shape\n");
-//         }
-//     }
-
-//     std::vector<float> scores_vec(file.get_vocab_size());
-//     tensor_2d_vec_mul(*output_matrix,h,scores_vec);
-//     for(long i = 0; i< file.get_vocab_size(); ++i)
-//     {
-//         double score = scores_vec[i];
-//         if (next_tok == -1 || score > best_score)
-//         {
-//             next_tok = i;
-//             best_score = score;
-//         }
-//     }
-//     //  decode(v) and output to stdout
-//     if (n_toks>0)
-//     {
-//         std::cout <<  tokenizer.decode(next_tok);
-//     }
-//     std::cout << std::endl;
-
-//     return out;
-// }

@@ -33,7 +33,14 @@ int main(int argc, char *argv[]) {
             return 2;
         }
         std::cerr << "mach: prompt: " << encoding.size() << " tokens\n";
-        machine.generate(args.prompt.value(),args.n_tokens);
+
+        if (static_cast<long>(encoding.size()) >= machine.get_context_length())
+        {
+            std::cerr << "mach: the prompt (" << encoding.size()
+                      << " tokens) does not fit the context (" << machine.get_context_length() << " tokens)\n";
+            return 2;
+        }
+        machine.generate(args.prompt.value(), args.n_tokens);
     }
     catch (const std::exception& e) {
         if (*e.what() != '\0') {
@@ -41,9 +48,5 @@ int main(int argc, char *argv[]) {
         }
         return 1;
     }
-
-
-
-    
     return 0;
 }

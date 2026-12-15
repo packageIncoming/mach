@@ -308,6 +308,7 @@ class GGUF_File
     long get_vocab_size() {return vocab_size;}
     long get_embd(){ return embedding_length;}
     long get_block_count(){ return block_count;}
+    long get_context_length() {return context_length;}
     
     long get_d() {return attention_key_length;}
     long get_hkv() {return attention_head_count_kv;}
