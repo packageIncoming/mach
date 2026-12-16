@@ -1,4 +1,5 @@
 #include "main.hpp"
+#include <chrono>
 #include <iostream>
 #include "machine.hpp"
 
@@ -21,10 +22,19 @@ int main(int argc, char *argv[]) {
         return 0;
     }
 
+    using clk = std::chrono::steady_clock;
+    using ms = std::chrono::duration<double, std::milli>;
+
     try {
+        auto load_start = clk::now();
         Machine machine{args.machine,args.temp,args.top_k,args.top_p,args.seed};
+        double load_ms = ms(clk::now() - load_start).count();
         machine.print_weights();
-        if (!args.prompt.has_value()) return 0;
+        if (!args.prompt.has_value())
+        {
+            std::fprintf(stderr, "mach: load: %.1f ms\n", load_ms);
+            return 0;
+        }
         //  encode the prompt
         std::vector<i32> encoding = machine.encode(args.prompt.value());
         if (encoding.size() == 0)
@@ -42,7 +52,15 @@ int main(int argc, char *argv[]) {
         }
         std::fprintf(stderr, "mach: run: temp %g, top-k %d, top-p %g, seed %u\n",
             args.temp, args.top_k, args.top_p, args.seed);
-        machine.generate(args.prompt.value(), args.n_tokens);
+
+        auto eval_start = clk::now();
+        std::vector<std::string> generated = machine.generate(args.prompt.value(), args.n_tokens);
+        double eval_ms = ms(clk::now() - eval_start).count();
+
+        size_t n = generated.size();
+        double rate = (n > 0 && eval_ms > 0) ? n / (eval_ms / 1000.0) : 0.0;
+        std::fprintf(stderr, "mach: load: %.1f ms\n", load_ms);
+        std::fprintf(stderr, "mach: eval: %zu tokens, %.1f ms, %.1f tokens/s\n", n, eval_ms, rate);
     }
     catch (const std::exception& e) {
         if (*e.what() != '\0') {

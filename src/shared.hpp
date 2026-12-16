@@ -5,6 +5,7 @@
 #include <limits>
 #include <cmath>
 #include <span>
+#include <vector>
 
 //  aliases:
 using u64 = uint64_t;
@@ -60,4 +61,18 @@ inline void apply_softmax(std::span<float> x)
         sum += v;
     }
     for (float& v : x) v /= sum;
+}
+
+//  softmax in place over the probability/logit half of each pair
+inline void apply_softmax(std::vector<std::pair<float,int>>& pairs)
+{
+    float max_val = pairs[0].first;
+    for (const auto& p : pairs) max_val = std::max(max_val, p.first);
+    float sum = 0.0f;
+    for (auto& p : pairs)
+    {
+        p.first = std::exp(p.first - max_val);
+        sum += p.first;
+    }
+    for (auto& p : pairs) p.first /= sum;
 }

@@ -75,7 +75,7 @@ class Machine
         return end_of_generation_tok_ids.contains(tok_id);
     }
     //  Chooses a token ID from the logits vector; generates a random number and selects
-    int choose_token(std::vector<float>& logits);
+    int choose_token(const std::vector<float>& logits);
 
 
     public:

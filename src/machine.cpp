@@ -149,16 +149,8 @@ void Machine::tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec
     }
 }
 
-int Machine::choose_token(std::vector<float>& logits)
+int Machine::choose_token(const std::vector<float>& logits)
 {
-    if (temp > 0)
-    {
-        for(size_t i = 0; i < logits.size(); ++i)
-        {
-            logits[i] /= temp;
-        }
-    }
-  
     //  create pairs of <score,id> from logits
     std::vector<std::pair<float,int>> tokpairs;
     for(int tok_id = 0; tok_id< static_cast<int>(logits.size()); ++tok_id)
@@ -170,28 +162,46 @@ int Machine::choose_token(std::vector<float>& logits)
         [](const std::pair<float,int>& a, const std::pair<float,int>&b){ return a.first == b.first? a.second<b.second:a.first>b.first;}
     );
 
+    //  Greedy case of temp=0 
+    if (temp == 0) return tokpairs[0].second;
+
     //  Apply top-k if top_k not 0 and its < num of tokens (so we HAVE to chop some off)
     if (top_k> 0 && top_k <static_cast<i32>(tokpairs.size()))
     {
         tokpairs.resize(top_k);
     }
+    
+    //  Apply top-p if top-p < 1:
+    if (top_p < 1.0f)
+    {
+        //  Apply softmax to the pairs
+        apply_softmax(tokpairs);
 
-    //  apply softmax to the pairs now:
+        //  Get the # of pairs needed to have at least top_p
+        int count = 0;
+        float cur_p = 0.0f;
+        for(std::pair<float,int>& p: tokpairs)
+        {
+            if (cur_p >= top_p && count>0) break;
+            cur_p += p.first;
+            //  restore the logits for this since softmax is going to be applied again
+            p.first = logits[p.second];
+            count++;
+        }
+        tokpairs.resize(count);
+    }
+
+    //  apply temp:
     float max_val = tokpairs[0].first;
-    float sum = 0.0f;
-    for (std::pair<float,int>& p: tokpairs)
+    if (temp > 0)
     {
-        max_val =std::max(max_val,p.first);
+        for(size_t i = 0; i < tokpairs.size(); ++i)
+        {
+            tokpairs[i].first = (tokpairs[i].first -max_val )/  temp;
+        }
     }
-    for (std::pair<float,int>& p: tokpairs)
-    {
-        p.first = std::exp(p.first - max_val);
-        sum+= p.first;
-    }
-    for (std::pair<float,int>& p: tokpairs)
-    {
-        p.first/= sum;
-    }
+    //  apply softmax to the pairs
+    apply_softmax(tokpairs);
 
     //// Now perform the choosing after filtering the logits:
     //  pick an r
@@ -201,7 +211,7 @@ int Machine::choose_token(std::vector<float>& logits)
     for(size_t i = 0; i< tokpairs.size(); ++i)
     {
         running_tot += tokpairs[i].first;
-        if (running_tot>=r)
+        if (running_tot>r)
         {
             return tokpairs[i].second;
         }
@@ -209,7 +219,7 @@ int Machine::choose_token(std::vector<float>& logits)
     return tokpairs[tokpairs.size()-1].second;
 }
 
-// generate n_toks tokens
+// generate n_toks tokens & returns the vector of generated tokens as strings
 std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
 {
     long V = file.get_v();  //  vocab
@@ -410,6 +420,7 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
                     std::cout << std::endl;
                     return out;
                 }
+                out.emplace_back(tokenizer.decode(next_tok));
                 //  if we have reached the context length end here
                 if (static_cast<long>(tok_ids.size()) == context_length)
                 {
