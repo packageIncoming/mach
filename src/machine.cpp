@@ -151,17 +151,62 @@ void Machine::tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec
 
 int Machine::choose_token(std::vector<float>& logits)
 {
-    int next_tok = -1;
-    float best_score = -1;
-    for(long tok_num = 0; tok_num< file.get_v(); ++tok_num)
+    if (temp > 0)
     {
-        double score = logits[tok_num];
-        if (next_tok == -1 || score > best_score)
+        for(size_t i = 0; i < logits.size(); ++i)
         {
-            next_tok = tok_num;
-            best_score = score;
+            logits[i] /= temp;
         }
     }
+  
+    //  create pairs of <score,id> from logits
+    std::vector<std::pair<float,int>> tokpairs;
+    for(int tok_id = 0; tok_id< static_cast<int>(logits.size()); ++tok_id)
+    {
+        tokpairs.emplace_back(logits[tok_id],tok_id);
+    }
+    std::sort(
+        tokpairs.begin(),tokpairs.end(),
+        [](const std::pair<float,int>& a, const std::pair<float,int>&b){ return a.first == b.first? a.second<b.second:a.first>b.first;}
+    );
+
+    //  Apply top-k if top_k not 0 and its < num of tokens (so we HAVE to chop some off)
+    if (top_k> 0 && top_k <static_cast<i32>(tokpairs.size()))
+    {
+        tokpairs.resize(top_k);
+    }
+
+    //  apply softmax to the pairs now:
+    float max_val = tokpairs[0].first;
+    float sum = 0.0f;
+    for (std::pair<float,int>& p: tokpairs)
+    {
+        max_val =std::max(max_val,p.first);
+    }
+    for (std::pair<float,int>& p: tokpairs)
+    {
+        p.first = std::exp(p.first - max_val);
+        sum+= p.first;
+    }
+    for (std::pair<float,int>& p: tokpairs)
+    {
+        p.first/= sum;
+    }
+
+    //// Now perform the choosing after filtering the logits:
+    //  pick an r
+    double r = r_distrib(rng);
+    double running_tot = 0.0;
+    //  line up tokens, get the first one whose stretch is >=r
+    for(size_t i = 0; i< tokpairs.size(); ++i)
+    {
+        running_tot += tokpairs[i].first;
+        if (running_tot>=r)
+        {
+            return tokpairs[i].second;
+        }
+    }
+    return tokpairs[tokpairs.size()-1].second;
 }
 
 // generate n_toks tokens
@@ -174,7 +219,6 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
     long H = file.get_h();  //  heads
     long Hkv = file.get_hkv();  //  kv heads
     long D = file.get_d();  //  dim
-
     float eps = file.get_rms_epsilon();
     std::vector<std::string> out;
 
@@ -182,7 +226,6 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
     std::vector<i32> tok_ids = encode(prompt);
     for (int tok_iter=0;tok_iter<n_toks;++tok_iter)
     {
-
         //  get token_embd.weight:
         const Tensor* token_embd_weight = get_tensor("token_embd.weight");
         //  k and v for every layer and word: [layer][word] -> Hkv*D floats
@@ -201,13 +244,11 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
             for(int layer_num =0; layer_num < N; ++layer_num)
             {
                 std::string prefix = "blk." + std::to_string(layer_num) + ".";
-
                 std::vector<float> h;
                 std::vector<float> g;
                 std::vector<float> u;
                 std::vector<float> m;
                 std::vector<float> m2;
-
                 std::vector<float> q;
                 std::vector<float>& k = k_store[layer_num][tok_num];
                 std::vector<float>& v = v_store[layer_num][tok_num];
@@ -216,7 +257,6 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
                 std::vector<float> scores(tok_num+1,0);
                 // get llama.rope.freq_base
                 float rope_freq_base = static_cast<float>(file.get_rope_freq_base());
-                
                 //  the first step: the attention layer
                 h = rms_norm(res_stream,tensor_1d_to_floats(*get_tensor(prefix + "attn_norm.weight")),eps);
 
@@ -289,25 +329,8 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
                             std::span<const float>(k_store[layer_num][word_idx]).subspan((head_num / r) * D, D) //  k chunk of other word
                         ) / std::sqrt(static_cast<float>(D));
                     }
-                    //// Apply softmax:
-                    //  subtract the max first so exp can't overflow
-                    float max_score = scores[0];
-                    for(size_t s = 1; s <= tok_num; ++s)
-                    {
-                        if (scores[s] > max_score) max_score = scores[s];
-                    }
-                    //  e^x and the sum
-                    float sum = 0.0f;
-                    for(size_t s = 0; s <= tok_num; ++s)
-                    {
-                        scores[s] = std::exp(scores[s] - max_score);
-                        sum += scores[s];
-                    }
-                    //  divide by the sum
-                    for(size_t s = 0; s <= tok_num; ++s)
-                    {
-                        scores[s] /= sum;
-                    }
+                    //  apply softmax to scores
+                    apply_softmax(scores);
                     //  update o's chunks with the scored v chunks
                     //  o chunk = sum over words of share * that word's v chunk
                     const size_t o_start = head_num * D;
@@ -375,17 +398,7 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
                     tensor_2d_vec_mul(*token_embd_weight,h,logits);
                 }
                 // print the top one
-                int next_tok = -1;
-                float best_score = -1;
-                for(long tok_num = 0; tok_num< V; ++tok_num)
-                {
-                    double score = logits[tok_num];
-                    if (next_tok == -1 || score > best_score)
-                    {
-                        next_tok = tok_num;
-                        best_score = score;
-                    }
-                }
+                int next_tok = choose_token(logits);
                 //  decode(v) and output to stdout
                 std::cout <<  tokenizer.decode(next_tok);
                 std::cout.flush();

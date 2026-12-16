@@ -1,8 +1,10 @@
 #pragma once
+#include <algorithm>
 #include <concepts>
 #include <cstdint>
 #include <limits>
 #include <cmath>
+#include <span>
 
 //  aliases:
 using u64 = uint64_t;
@@ -45,4 +47,17 @@ constexpr T bits(T data, unsigned lo, unsigned hi)
 inline float silu(float z)
 {
     return z / (1.0f + expf(-z));
+}
+
+//  softmax in place: every value becomes its share, all shares add up to 1
+inline void apply_softmax(std::span<float> x)
+{
+    float max_val = *std::max_element(x.begin(), x.end());
+    float sum = 0.0f;
+    for (float& v : x)
+    {
+        v = std::exp(v - max_val);
+        sum += v;
+    }
+    for (float& v : x) v /= sum;
 }

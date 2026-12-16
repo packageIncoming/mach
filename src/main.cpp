@@ -22,7 +22,7 @@ int main(int argc, char *argv[]) {
     }
 
     try {
-        Machine machine{args.machine};
+        Machine machine{args.machine,args.temp,args.top_k,args.top_p,args.seed};
         machine.print_weights();
         if (!args.prompt.has_value()) return 0;
         //  encode the prompt
@@ -40,6 +40,8 @@ int main(int argc, char *argv[]) {
                       << " tokens) does not fit the context (" << machine.get_context_length() << " tokens)\n";
             return 2;
         }
+        std::fprintf(stderr, "mach: run: temp %g, top-k %d, top-p %g, seed %u\n",
+            args.temp, args.top_k, args.top_p, args.seed);
         machine.generate(args.prompt.value(), args.n_tokens);
     }
     catch (const std::exception& e) {

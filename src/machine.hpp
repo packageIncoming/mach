@@ -3,6 +3,7 @@
 #include "loader.hpp"
 #include "mach_tokenizer.hpp"
 #include <cstdio>
+#include <random>
 #include <stdexcept>
 #include <unordered_set>
 #include "shared.hpp"
@@ -22,7 +23,13 @@ class Machine
     std::unordered_set<i32> end_of_generation_tok_ids;
     std::unordered_set<std::string_view> eog_toks = {"<|endoftext|>",
         "<|im_end|>","<|end_of_text|>","<|eot_id|>","<|eom_id|>"};
+    std::mt19937 rng;
+    float temp;
+    int top_k;
+    float top_p;
+    u32 seed;
     long context_length;
+    std::uniform_real_distribution<double> r_distrib = std::uniform_real_distribution<double>(0, 1);
     //////////////////////////////
     ////// METHODS
     //////////////////////////////
@@ -72,8 +79,16 @@ class Machine
 
 
     public:
-    //  Constructor, makes a Machine instance from a GGUF File 
-    Machine(std::string file_path): file(file_path),tokenizer(require_ready(file)) {
+    //  Constructor, makes a Machine instance from a GGUF File
+    //        Machine machine{args.machine,args.temp,args.top_k,args.top_p,args.seed}; 
+    Machine(std::string file_path, float temp, int top_k, float top_p, u32 seed):
+        file(file_path),
+        tokenizer(require_ready(file)),
+        temp(temp),
+        top_k(top_k),
+        top_p(top_p),
+        seed(seed)
+        {
         //  fill in end_of_generation_tok_ids 
         // <|endoftext|>   <|im_end|>   <|end_of_text|>   <|eot_id|>   <|eom_id|>
         //  get the end-of-sequence one if it exists and is valid
@@ -99,6 +114,9 @@ class Machine
         }
         //  set context length
         context_length = file.get_context_length();
+        //  set RNG seed
+        rng = std::mt19937(seed);
+
     }
     void print_weights(){file.print_weights();}
     //  Encode text into a vector of token IDs
