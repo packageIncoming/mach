@@ -126,7 +126,7 @@ std::vector<float> Machine::rms_norm(std::span<const float> vec, std::span<const
     return out;
 }
 
-void Machine::tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec, std::vector<float>& dest )
+void Machine::tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec, std::span<float> dest )
 {
     if (tensor.n_dimensions != 2)
     {
@@ -219,6 +219,14 @@ int Machine::choose_token(const std::vector<float>& logits)
     return tokpairs[tokpairs.size()-1].second;
 }
 
+std::span<float> Machine::kv_row(std::vector<float>& cache, long layer, long pos)
+{
+    size_t layer_size = context_length * file.get_hkv() * file.get_d();
+    size_t row_size = file.get_hkv()*file.get_d();
+    return std::span<float>(cache.data()+layer_size*layer + pos*row_size,row_size);
+}   
+
+
 // generate n_toks tokens & returns the vector of generated tokens as strings
 std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
 {
@@ -230,19 +238,20 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
     long Hkv = file.get_hkv();  //  kv heads
     long D = file.get_d();  //  dim
     float eps = file.get_rms_epsilon();
+    //  context_length = context length for this machine; controls size of KV cache
     std::vector<std::string> out;
 
     //  tokenize the prompt
     std::vector<i32> tok_ids = encode(prompt);
+    size_t toks_cached = 0;
+    
+
     for (int tok_iter=0;tok_iter<n_toks;++tok_iter)
     {
         //  get token_embd.weight:
         const Tensor* token_embd_weight = get_tensor("token_embd.weight");
-        //  k and v for every layer and word: [layer][word] -> Hkv*D floats
-        std::vector<std::vector<std::vector<float>>> k_store(N, std::vector<std::vector<float>>(tok_ids.size()));
-        std::vector<std::vector<std::vector<float>>> v_store(N, std::vector<std::vector<float>>(tok_ids.size()));
         size_t tok_count = tok_ids.size();
-        for(size_t tok_num =0; tok_num < tok_count; ++tok_num)
+        for(size_t tok_num =toks_cached; tok_num < tok_count; ++tok_num)
         {
             i32 tok_id = tok_ids[tok_num];
             // get embedding of this token:
@@ -260,8 +269,8 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
                 std::vector<float> m;
                 std::vector<float> m2;
                 std::vector<float> q;
-                std::vector<float>& k = k_store[layer_num][tok_num];
-                std::vector<float>& v = v_store[layer_num][tok_num];
+                std::span<float> k = k_row(layer_num,tok_num);
+                std::span<float> v = v_row(layer_num,tok_num);
                 std::vector<float> o;
                 std::vector<float> o2;
                 std::vector<float> scores(tok_num+1,0);
@@ -279,10 +288,10 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
                 q.resize(H*D);
                 tensor_2d_vec_mul(*attn_q_weight,h,q);
                 // k = attn_k_weight  h
-                k.resize(Hkv * D);
+                // k.resize(Hkv * D);
                 tensor_2d_vec_mul(*attn_k_weight,h,k);
                 // v = attn_v_weight h
-                v.resize(Hkv*D);
+                // v.resize(Hkv*D);
                 tensor_2d_vec_mul(*attn_v_weight,h,v);
                 // rotate q and k by the position p (rope base; rope_freqs_weight if any) 
                 const Tensor* rope_freqs_weight = try_get_tensor("rope_freqs.weight");
@@ -336,7 +345,7 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
                     {
                         scores[word_idx] = dot_prod(
                             std::span<const float>(q).subspan(head_num * D, D), //  q chunk
-                            std::span<const float>(k_store[layer_num][word_idx]).subspan((head_num / r) * D, D) //  k chunk of other word
+                            std::span<const float>(k_row(layer_num,word_idx)).subspan((head_num / r) * D, D) //  k chunk of other word
                         ) / std::sqrt(static_cast<float>(D));
                     }
                     //  apply softmax to scores
@@ -348,7 +357,7 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
                     std::fill(o.begin() + o_start, o.begin() + o_start + D, 0.0f);
                     for(size_t word_idx = 0; word_idx <= tok_num; ++word_idx)
                     {
-                        const std::vector<float>& v_word = v_store[layer_num][word_idx];
+                        std::span<float> v_word = v_row(layer_num,word_idx);
                         for(long d = 0; d < D; ++d)
                         {
                             o[o_start + d] += scores[word_idx] * v_word[v_start + d];
@@ -429,6 +438,7 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
                 }
             }
         }
+        toks_cached = tok_count;
     }
     std::cout << std::endl;
     return out;

@@ -30,6 +30,9 @@ class Machine
     u32 seed;
     long context_length;
     std::uniform_real_distribution<double> r_distrib = std::uniform_real_distribution<double>(0, 1);
+    //  KV Cache
+    std::vector<float> k_cache;
+    std::vector<float> v_cache;
     //////////////////////////////
     ////// METHODS
     //////////////////////////////
@@ -68,7 +71,7 @@ class Machine
     //  performs multiplication between a 2D tensor [r,c] and 1D vector [1,c];
     //   c of vector must match c of matrix throws MachineException if not;
     //  puts the results into dest
-    void tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec, std::vector<float>& dest ); 
+    void tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec, std::span<float> dest );
     //  Checks if a token ID is an EOG token
     bool is_end_of_generation_tok_id(i32 tok_id)
     {
@@ -76,6 +79,11 @@ class Machine
     }
     //  Chooses a token ID from the logits vector; generates a random number and selects
     int choose_token(const std::vector<float>& logits);
+
+    //  Get the nth row of the kth layer from either the k or v cache:
+    std::span<float> kv_row(std::vector<float>& cache, long layer, long pos);
+    std::span<float> k_row(long layer, long pos) {return kv_row(k_cache,layer,pos);}
+    std::span<float> v_row(long layer, long pos) {return kv_row(v_cache,layer,pos);}
 
 
     public:
@@ -113,6 +121,11 @@ class Machine
         context_length = ctx.value_or(std::min(file.get_context_length(), 4096L));
         //  set RNG seed
         rng = std::mt19937(seed);
+        //  Create the zeroed-out KV cache:
+        size_t cache_size = file.get_n() * file.get_hkv()  * file.get_d() * context_length;
+        k_cache.resize(cache_size);
+        v_cache.resize(cache_size);
+
     }
     void print_weights(){file.print_weights();}
     //  Encode text into a vector of token IDs
