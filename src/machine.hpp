@@ -137,4 +137,13 @@ class Machine
 
     //  Getters
     long get_context_length(){return context_length;}
+
+    //  timings of the last generate() call in ms
+    struct Timing
+    {
+        double prompt_eval = 0; //  start of tokenizing to end of prefill
+        double eval = 0;        //  end of prefill to end of generation
+        double ttft = 0;        //  start of tokenizing to first token chosen
+    };
+    Timing timing;
 };

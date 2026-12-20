@@ -53,14 +53,17 @@ int main(int argc, char *argv[]) {
         std::fprintf(stderr, "mach: run: ctx %ld, temp %g, top-k %d, top-p %g, seed %u\n",
             machine.get_context_length(), args.temp, args.top_k, args.top_p, args.seed);
 
-        auto eval_start = clk::now();
         std::vector<std::string> generated = machine.generate(args.prompt.value(), args.n_tokens);
-        double eval_ms = ms(clk::now() - eval_start).count();
 
+        //  tokens per second, 0.0 when there are no tokens or no time
+        auto rate = [](size_t toks, double t_ms) { return (toks > 0 && t_ms > 0) ? toks / (t_ms / 1000.0) : 0.0; };
+        const Machine::Timing& t = machine.timing;
+        size_t p = encoding.size();
         size_t n = generated.size();
-        double rate = (n > 0 && eval_ms > 0) ? n / (eval_ms / 1000.0) : 0.0;
         std::fprintf(stderr, "mach: load: %.1f ms\n", load_ms);
-        std::fprintf(stderr, "mach: eval: %zu tokens, %.1f ms, %.1f tokens/s\n", n, eval_ms, rate);
+        std::fprintf(stderr, "mach: prompt eval: %zu tokens, %.1f ms, %.1f tokens/s\n", p, t.prompt_eval, rate(p, t.prompt_eval));
+        std::fprintf(stderr, "mach: eval: %zu tokens, %.1f ms, %.1f tokens/s\n", n, t.eval, rate(n, t.eval));
+        std::fprintf(stderr, "mach: time to first token: %.1f ms\n", t.ttft);
     }
     catch (const std::exception& e) {
         if (*e.what() != '\0') {

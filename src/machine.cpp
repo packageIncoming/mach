@@ -2,6 +2,7 @@
 #include "loader.hpp"
 #include "shared.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <string>
@@ -241,12 +242,27 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
     //  context_length = context length for this machine; controls size of KV cache
     std::vector<std::string> out;
 
+    //  clocks for the timing report: start of tokenizing, end of prefill, first token chosen
+    using clk = std::chrono::steady_clock;
+    using ms = std::chrono::duration<double, std::milli>;
+    clk::time_point start = clk::now();
+    clk::time_point prefill_end = start;
+    clk::time_point first_tok = start;
+    auto finish = [&]()
+    {
+        clk::time_point end = clk::now();
+        timing.prompt_eval = ms(prefill_end - start).count();
+        timing.eval = ms(end - prefill_end).count();
+        timing.ttft = ms(first_tok - start).count();
+    };
+
     //  tokenize the prompt
     std::vector<i32> tok_ids = encode(prompt);
     size_t toks_cached = 0;
-    
+    //  with -n 0 the prefill still runs once
+    int passes = n_toks > 0 ? n_toks : 1;
 
-    for (int tok_iter=0;tok_iter<n_toks;++tok_iter)
+    for (int tok_iter=0;tok_iter<passes;++tok_iter)
     {
         //  get token_embd.weight:
         const Tensor* token_embd_weight = get_tensor("token_embd.weight");
@@ -416,8 +432,22 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
                     //  default to token_embd.weight instead
                     tensor_2d_vec_mul(*token_embd_weight,h,logits);
                 }
+                if (tok_iter == 0)
+                {
+                    prefill_end = clk::now();
+                }
+                //  -n 0: prefill only, no token is chosen
+                if (n_toks == 0)
+                {
+                    first_tok = prefill_end;
+                    break;
+                }
                 // print the top one
                 int next_tok = choose_token(logits);
+                if (tok_iter == 0)
+                {
+                    first_tok = clk::now();
+                }
                 //  decode(v) and output to stdout
                 std::cout <<  tokenizer.decode(next_tok);
                 std::cout.flush();
@@ -427,6 +457,7 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
                 if (is_end_of_generation_tok_id(next_tok))
                 {
                     std::cout << std::endl;
+                    finish();
                     return out;
                 }
                 out.emplace_back(tokenizer.decode(next_tok));
@@ -434,6 +465,7 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
                 if (static_cast<long>(tok_ids.size()) == context_length)
                 {
                     std::cout << std::endl;
+                    finish();
                     return out;
                 }
             }
@@ -441,5 +473,6 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
         toks_cached = tok_count;
     }
     std::cout << std::endl;
+    finish();
     return out;
 }
