@@ -81,7 +81,7 @@ class Machine
     public:
     //  Constructor, makes a Machine instance from a GGUF File
     //        Machine machine{args.machine,args.temp,args.top_k,args.top_p,args.seed}; 
-    Machine(std::string file_path, float temp, int top_k, float top_p, u32 seed):
+    Machine(std::string file_path, float temp, int top_k, float top_p, u32 seed, std::optional<long> ctx):
         file(file_path),
         tokenizer(require_ready(file)),
         temp(temp),
@@ -89,10 +89,7 @@ class Machine
         top_p(top_p),
         seed(seed)
         {
-        //  fill in end_of_generation_tok_ids 
-        // <|endoftext|>   <|im_end|>   <|end_of_text|>   <|eot_id|>   <|eom_id|>
-        //  get the end-of-sequence one if it exists and is valid
-            //  the end-of-sequence id from the file, if it has one
+        //  the end-of-sequence id from the file, if it has one
         if (std::optional<long> eos = file.try_get_int("tokenizer.ggml.eos_token_id"); eos.has_value())
         {
             if (*eos < 0 || *eos >= file.get_v())
@@ -103,7 +100,7 @@ class Machine
             }
             end_of_generation_tok_ids.insert(static_cast<i32>(*eos));
         }
-        //  get all the tokens that are one of the above five EOG tokens 
+        //  every token whose text is one of the five EOG markers
         const std::vector<std::string_view>& token_strings = file.get_string_array("tokenizer.ggml.tokens");
         for(size_t tok_id=0; tok_id < token_strings.size(); ++tok_id)
         {
@@ -112,11 +109,10 @@ class Machine
                 end_of_generation_tok_ids.insert(static_cast<i32>(tok_id));
             }
         }
-        //  set context length
-        context_length = file.get_context_length();
+        //  context length: -c if given, else the model's, at most 4096
+        context_length = ctx.value_or(std::min(file.get_context_length(), 4096L));
         //  set RNG seed
         rng = std::mt19937(seed);
-
     }
     void print_weights(){file.print_weights();}
     //  Encode text into a vector of token IDs

@@ -27,7 +27,7 @@ int main(int argc, char *argv[]) {
 
     try {
         auto load_start = clk::now();
-        Machine machine{args.machine,args.temp,args.top_k,args.top_p,args.seed};
+        Machine machine{args.machine,args.temp,args.top_k,args.top_p,args.seed,args.ctx};
         double load_ms = ms(clk::now() - load_start).count();
         machine.print_weights();
         if (!args.prompt.has_value())
@@ -50,8 +50,8 @@ int main(int argc, char *argv[]) {
                       << " tokens) does not fit the context (" << machine.get_context_length() << " tokens)\n";
             return 2;
         }
-        std::fprintf(stderr, "mach: run: temp %g, top-k %d, top-p %g, seed %u\n",
-            args.temp, args.top_k, args.top_p, args.seed);
+        std::fprintf(stderr, "mach: run: ctx %ld, temp %g, top-k %d, top-p %g, seed %u\n",
+            machine.get_context_length(), args.temp, args.top_k, args.top_p, args.seed);
 
         auto eval_start = clk::now();
         std::vector<std::string> generated = machine.generate(args.prompt.value(), args.n_tokens);

@@ -23,12 +23,13 @@ private:
     };
 
     //  the one table that drives both parsing and --help
-    static const std::array<Option, 7>& options()
+    static const std::array<Option, 8>& options()
     {
-        static constexpr std::array<Option, 7> table = {{
+        static constexpr std::array<Option, 8> table = {{
             {"-m",      "MODEL", "Path to the GGUF model file",                                   &Args::set_model},
             {"-p",      "TEXT",  "Prompt text (optional)",                                        &Args::set_prompt},
             {"-n",      "N",     "Number of tokens to generate (default: 128)",                   &Args::set_n_tokens},
+            {"-c",      "N",     "Context length, sizes the KV cache (default: model's, at most 4096)", &Args::set_ctx},
             {"--temp",  "T",     "Temperature, 0 = greedy (default: 0)",                          &Args::set_temp},
             {"--top-k", "K",     "Keep the K most likely tokens, 0 = off (default: 0)",           &Args::set_top_k},
             {"--top-p", "P",     "Keep the smallest set reaching probability P, 1 = off (default: 1)", &Args::set_top_p},
@@ -108,6 +109,15 @@ private:
         return 0;
     }
 
+    int set_ctx(std::string_view val, std::string_view flag)
+    {
+        uint64_t v = 0;
+        if (!parse_uint(val, static_cast<uint64_t>(std::numeric_limits<long>::max()), v) || v == 0)
+            return invalid(val, flag);
+        ctx = static_cast<long>(v);
+        return 0;
+    }
+
     int set_top_k(std::string_view val, std::string_view flag)
     {
         uint64_t v = 0;
@@ -141,6 +151,7 @@ public:
     std::string machine;
     std::optional<std::string> prompt = std::nullopt;
     int n_tokens = 128;
+    std::optional<long> ctx = std::nullopt;   //  unset = model's context length, at most 4096
     float temp = 0.0f;
     int top_k = 0;
     float top_p = 1.0f;
