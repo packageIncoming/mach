@@ -6,6 +6,7 @@
 #include <cmath>
 #include <iostream>
 #include <string>
+#include "avx2.hpp"
 
 
 std::span<const float> Machine::tensor_row_to_floats(const Tensor& tensor, int row)
@@ -146,7 +147,15 @@ void Machine::tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec
 
     for(u64 i =0; i< tensor.dims[1]; ++i)
     {
-        dest[i] = dot_prod(vec, tensor_row_to_floats(tensor, i));
+        if (use_avx2)
+        {
+            dest[i] = dot_avx2(vec, tensor_row_to_floats(tensor, i));
+        }
+        else
+        {
+
+            dest[i] = dot_prod(vec, tensor_row_to_floats(tensor, i));
+        }
     }
 }
 

@@ -9,8 +9,8 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE RelWithDebInfo)
 endif()
 add_compile_options(-Wall -Wextra -Werror)
-add_executable(mach src/main.cpp src/loader.cpp src/shared.hpp src/tokenizer.h src/mach_tokenizer.cpp src/machine.cpp)
-
+add_executable(mach src/main.cpp src/loader.cpp src/shared.hpp src/tokenizer.h src/mach_tokenizer.cpp src/machine.cpp src/avx2.cpp)
+set_source_files_properties(src/avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
 
 set(MACH_SANITIZE "" CACHE STRING "whether to enable ASan and UBSan")
 

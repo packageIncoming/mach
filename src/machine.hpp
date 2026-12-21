@@ -33,6 +33,9 @@ class Machine
     //  KV Cache
     std::vector<float> k_cache;
     std::vector<float> v_cache;
+    // AVX2 flag
+    bool has_avx2 = false;  //  whether the CPU supports avx2
+    bool use_avx2 = false;  //  CLI arg for whether to actually use avx2/fma
     //////////////////////////////
     ////// METHODS
     //////////////////////////////
@@ -89,13 +92,14 @@ class Machine
     public:
     //  Constructor, makes a Machine instance from a GGUF File
     //        Machine machine{args.machine,args.temp,args.top_k,args.top_p,args.seed}; 
-    Machine(std::string file_path, float temp, int top_k, float top_p, u32 seed, std::optional<long> ctx):
+    Machine(std::string file_path, float temp, int top_k, float top_p, u32 seed, std::optional<long> ctx, bool use_avx2):
         file(file_path),
         tokenizer(require_ready(file)),
         temp(temp),
         top_k(top_k),
         top_p(top_p),
-        seed(seed)
+        seed(seed),
+        use_avx2(use_avx2)
         {
         //  the end-of-sequence id from the file, if it has one
         if (std::optional<long> eos = file.try_get_int("tokenizer.ggml.eos_token_id"); eos.has_value())
@@ -125,7 +129,9 @@ class Machine
         size_t cache_size = file.get_n() * file.get_hkv()  * file.get_d() * context_length;
         k_cache.resize(cache_size);
         v_cache.resize(cache_size);
-
+        has_avx2 = __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+        if (use_avx2 && !has_avx2)
+            throw MachineException("mach: --kernel avx2 needs a CPU with AVX2 and FMA\n");
     }
     void print_weights(){file.print_weights();}
     //  Encode text into a vector of token IDs
