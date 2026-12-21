@@ -9,21 +9,24 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE RelWithDebInfo)
 endif()
 add_compile_options(-Wall -Wextra -Werror)
-add_executable(mach src/main.cpp src/loader.cpp src/shared.hpp src/tokenizer.h src/mach_tokenizer.cpp src/machine.cpp src/avx2.cpp)
+add_executable(mach src/main.cpp src/loader.cpp src/shared.hpp src/tokenizer.h src/mach_tokenizer.cpp src/machine.cpp src/avx2.cpp src/threadpool.cpp)
 set_source_files_properties(src/avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
 
-set(MACH_SANITIZE "" CACHE STRING "whether to enable ASan and UBSan")
+set(MACH_SANITIZE "" CACHE STRING "sanitizer build: 'address' (ASan and UBSan), 'thread' (TSan) or empty")
 
 if(MACH_SANITIZE STREQUAL "address")
     message(STATUS "MACH_SANITIZE is 'address' mode")
     target_compile_options(mach PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=all)
     target_link_options(mach PRIVATE -fsanitize=address,undefined)
+elseif(MACH_SANITIZE STREQUAL "thread")
+    message(STATUS "MACH_SANITIZE is 'thread' mode")
+    target_compile_options(mach PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
+    target_link_options(mach PRIVATE -fsanitize=thread)
 elseif(NOT MACH_SANITIZE STREQUAL "")
-    message(FATAL_ERROR "MACH_SANITIZE must be 'address' or empty, not  '${MACH_SANITIZE}'")
+    message(FATAL_ERROR "MACH_SANITIZE must be 'address' or 'thread', not '${MACH_SANITIZE}'")
 endif()
 
 
 # Apply ASAN if requested as option (DMACH_ASAN=ON)
 if (MACH_ASAN)
 endif()
-

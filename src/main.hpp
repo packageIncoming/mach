@@ -23,9 +23,9 @@ private:
     };
 
     //  the one table that drives both parsing and --help
-    static const std::array<Option, 9>& options()
+    static const std::array<Option, 10>& options()
     {
-        static constexpr std::array<Option, 9> table = {{
+        static constexpr std::array<Option, 10> table = {{
             {"-m",      "MODEL", "Path to the GGUF model file",                                   &Args::set_model},
             {"-p",      "TEXT",  "Prompt text (optional)",                                        &Args::set_prompt},
             {"-n",      "N",     "Number of tokens to generate (default: 128)",                   &Args::set_n_tokens},
@@ -35,6 +35,7 @@ private:
             {"--top-p", "P",     "Keep the smallest set reaching probability P, 1 = off (default: 1)", &Args::set_top_p},
             {"-s",      "SEED",  "Seed for the sampler (default: 0)",                             &Args::set_seed},
             {"--kernel","K",     "Kernel for weight multiplications: scalar or avx2 (default: avx2)", &Args::set_kernel},
+            {"-t",      "N",     "Number of threads, 1 to 256 (default: 1)",                       &Args::set_threads},
         }};
         return table;
     }
@@ -147,6 +148,14 @@ private:
         return 0;
     }
 
+    int set_threads(std::string_view val, std::string_view flag)
+    {
+        uint64_t v = 0;
+        if (!parse_uint(val, 256ULL, v) || v == 0) return invalid(val, flag);
+        threads = static_cast<int>(v);
+        return 0;
+    }
+
     //  exact names only, so "AVX2" and "" are refused
     int set_kernel(std::string_view val, std::string_view flag)
     {
@@ -166,6 +175,7 @@ public:
     float top_p = 1.0f;
     uint32_t seed = 0;
     std::string kernel = "avx2";
+    int threads = 1;
 
     Args() = default;
 

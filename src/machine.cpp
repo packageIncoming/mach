@@ -130,6 +130,7 @@ std::vector<float> Machine::rms_norm(std::span<const float> vec, std::span<const
 
 void Machine::tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec, std::span<float> dest )
 {
+    //  Checks to make sure everything is sized right
     if (tensor.n_dimensions != 2)
     {
         throw MachineException("mach: cannot perform 2D tensor * 1D vector for non-2D tensor\n");
@@ -145,18 +146,34 @@ void Machine::tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec
         throw MachineException("mach: cannot perform 2D tensor * 1D vector; destination vector not same lengthas matrix rows\n");
     }
 
-    for(u64 i =0; i< tensor.dims[1]; ++i)
-    {
-        if (use_avx2)
-        {
-            dest[i] = dot_avx2(vec, tensor_row_to_floats(tensor, i));
-        }
-        else
-        {
+    //  chunking the dot prods:
+    const std::size_t rows = tensor.dims[1];
+    const std::size_t n = threadpool.size();
+    const std::size_t chunk = (rows + n - 1) / n;
 
-            dest[i] = dot_prod(vec, tensor_row_to_floats(tensor, i));
-        }
+    for (std::size_t t = 0; t < n; ++t) {
+        const std::size_t begin = t * chunk;
+        const std::size_t end = std::min(begin + chunk, rows);
+        if (begin >= end) break;
+
+        threadpool.schedule([&, begin, end] {
+            for (std::size_t i = begin; i < end; ++i)
+            {
+                //  if we have avx2 enabled use it here
+                if (use_avx2)
+                {
+                    dest[i] = dot_avx2(vec, tensor_row_to_floats(tensor, i));
+                }
+                else
+                {
+
+                    dest[i] = dot_prod(vec, tensor_row_to_floats(tensor, i));
+                }
+            }
+        });
     }
+    threadpool.wait();
+
 }
 
 int Machine::choose_token(const std::vector<float>& logits)
@@ -313,10 +330,8 @@ std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
                 q.resize(H*D);
                 tensor_2d_vec_mul(*attn_q_weight,h,q);
                 // k = attn_k_weight  h
-                // k.resize(Hkv * D);
                 tensor_2d_vec_mul(*attn_k_weight,h,k);
                 // v = attn_v_weight h
-                // v.resize(Hkv*D);
                 tensor_2d_vec_mul(*attn_v_weight,h,v);
                 // rotate q and k by the position p (rope base; rope_freqs_weight if any) 
                 const Tensor* rope_freqs_weight = try_get_tensor("rope_freqs.weight");

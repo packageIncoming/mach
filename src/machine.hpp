@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <unordered_set>
 #include "shared.hpp"
+#include "threadpool.hpp"
 
 struct MachineException: std::runtime_error
 {
@@ -36,6 +37,9 @@ class Machine
     // AVX2 flag
     bool has_avx2 = false;  //  whether the CPU supports avx2
     bool use_avx2 = false;  //  CLI arg for whether to actually use avx2/fma
+    //  number of threads for the weight multiplications (-t)
+    int n_threads = 1;
+    ThreadPool threadpool;
     //////////////////////////////
     ////// METHODS
     //////////////////////////////
@@ -92,14 +96,16 @@ class Machine
     public:
     //  Constructor, makes a Machine instance from a GGUF File
     //        Machine machine{args.machine,args.temp,args.top_k,args.top_p,args.seed}; 
-    Machine(std::string file_path, float temp, int top_k, float top_p, u32 seed, std::optional<long> ctx, bool use_avx2):
+    Machine(std::string file_path, float temp, int top_k, float top_p, u32 seed, std::optional<long> ctx, bool use_avx2, int n_threads):
         file(file_path),
         tokenizer(require_ready(file)),
         temp(temp),
         top_k(top_k),
         top_p(top_p),
         seed(seed),
-        use_avx2(use_avx2)
+        use_avx2(use_avx2),
+        n_threads(n_threads),
+        threadpool(n_threads)
         {
         //  the end-of-sequence id from the file, if it has one
         if (std::optional<long> eos = file.try_get_int("tokenizer.ggml.eos_token_id"); eos.has_value())
