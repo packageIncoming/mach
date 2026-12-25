@@ -420,21 +420,46 @@ void GGUF_File::init()
                 n_elements *= dim;
                 t.dims.push_back(dim);
             }
-            t.n_bytes = n_elements * 4;
-
-            //  check element_count * 4 (F32 byte size) overflow
-            if (n_elements > U64_MAX / 4)
-            {
-                throw InitException{
-                    "mach: " + path + ": tensor '" + std::string(t.name) + "' is too large\n"
-                };
-            }
 
             //  get type
             t.type = extract_u32();
             move_forward(4);
-            if (t.type != static_cast<u32>(TensorType::F32))
+
+            if (t.type == static_cast<u32>(TensorType::F32))
             {
+                //  check element_count * 4 (F32 byte size) overflow
+                if (n_elements > U64_MAX / 4)
+                {
+                    throw InitException{
+                        "mach: " + path + ": tensor '" + std::string(t.name) + "' is too large\n"
+                    };
+                }
+                t.n_bytes = n_elements * 4;
+            
+            }
+            else if (t.type == static_cast<u32>(TensorType::Q8_0))
+            {
+                if (t.dims[0] % 32 != 0) {
+                    throw InitException{
+                        "mach: " + path + ": tensor '" + std::string(t.name) +
+                        "' has type Q8_0 but rows of " + std::to_string(t.dims[0]) +
+                        " values (not a multiple of 32)\n"
+                    };
+                }
+                if (n_elements / 32 > U64_MAX / 34)
+                {
+                    //  this is going to overflow
+                    throw InitException{
+                        "mach: " + path + ": tensor '" + std::string(t.name) + "' is too large\n"
+                    };
+                }
+                //  A Q8_0 model has weights in blocks of 32, and each block also has a 2-byte F16 scale factor that we 
+                //  need to include. 
+                t.n_bytes = n_elements/ 32 * 34;
+            }
+            else
+            {
+                //  unsupported tensor type
                 throw InitException{
                     "mach: " + path + ": tensor '" + std::string(t.name) +
                     "' has unsupported type " + tensortype_to_string(t.type) + "\n"
