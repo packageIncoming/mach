@@ -127,9 +127,14 @@ Fixed-width integer aliases, softmax, fp16 conversion, and the `Q8Block` layout 
 
 Measured with `bench.sh`, which runs each configuration after a warm-up and compares against llama.cpp's `llama-bench` at the same thread count.
 
-<!-- machine and model info here -->
+Llama 3.2 1B, Q8_0, 16 prompt tokens, 32 generated, 5 runs after a warm-up. CPU: Intel(R) Core(TM) i7-6700 CPU @ 3.40GHz.
 
-<!-- benchmark table here -->
+| engine    | threads | prompt tokens/s | generation tokens/s |
+|-----------|--------:|----------------:|--------------------:|
+| scalar    |       1 |     2.79 ± 0.04 |         2.29 ± 0.02 |
+| avx2      |       1 |     7.76 ± 0.67 |         6.19 ± 0.62 |
+| threaded  |       4 |    12.74 ± 1.03 |         9.57 ± 0.69 |
+| llama.cpp |       4 |    64.30 ± 7.50 |        14.73 ± 0.24 |
 
 ## Future work
 
