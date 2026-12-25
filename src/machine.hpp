@@ -14,6 +14,14 @@ struct MachineException: std::runtime_error
     using std::runtime_error::runtime_error;
 };
 
+struct Q8Block
+{
+    u16 scale;
+    i8 q[32];
+};
+
+static_assert(sizeof(Q8Block) == 34, "Q8Block struct must be 34 bytes");
+
 class Machine 
 {
     private:
@@ -40,6 +48,8 @@ class Machine
     //  number of threads for the weight multiplications (-t)
     int n_threads = 1;
     ThreadPool threadpool;
+    //  Buffer for a quantized vector
+    std::vector<Q8Block> quantized_buffer;
     //////////////////////////////
     ////// METHODS
     //////////////////////////////
@@ -86,6 +96,13 @@ class Machine
     }
     //  Chooses a token ID from the logits vector; generates a random number and selects
     int choose_token(const std::vector<float>& logits);
+    //  quantize (f32 to q8_0) a vector of float 32's, then store in machine.quantized_buffer
+    //  returns the number of quantized blocks
+    size_t quantize(std::span<const float> f32_vec); 
+    //  dot product for two Q8 vectors
+    float q8_dotprod(std::span<const Q8Block> a, std::span<const Q8Block> b);
+
+
 
     //  Get the nth row of the kth layer from either the k or v cache:
     std::span<float> kv_row(std::vector<float>& cache, long layer, long pos);
@@ -138,6 +155,9 @@ class Machine
         has_avx2 = __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
         if (use_avx2 && !has_avx2)
             throw MachineException("mach: --kernel avx2 needs a CPU with AVX2 and FMA\n");
+        //  size the Q8 buffer based on the maximum possible number of blocks:
+        //  (biggest input)  / 32
+        quantized_buffer.resize(std::max(file.get_embd(),file.get_f()) / 32);
     }
     void print_weights(){file.print_weights();}
     //  Encode text into a vector of token IDs

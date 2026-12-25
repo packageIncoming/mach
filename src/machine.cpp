@@ -146,6 +146,18 @@ void Machine::tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec
         throw MachineException("mach: cannot perform 2D tensor * 1D vector; destination vector not same lengthas matrix rows\n");
     }
 
+    //  check if tensor is Q8_0:
+    bool is_q8_0 = tensor.type == static_cast<u32>(TensorType::Q8_0);
+    size_t block_count = 0;
+    const Q8Block* tensor_as_blocks = reinterpret_cast<const Q8Block*>(tensor.data.data());
+    std::span<Q8Block> vec_as_blocks; 
+    if (is_q8_0)
+    {
+        block_count = quantize(vec);
+        vec_as_blocks = std::span<Q8Block>(quantized_buffer.begin(),quantized_buffer.begin()+block_count);
+    }
+
+
     //  chunking the dot prods:
     const std::size_t rows = tensor.dims[1];
     const std::size_t n = threadpool.size();
@@ -159,6 +171,13 @@ void Machine::tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec
         threadpool.schedule([&, begin, end] {
             for (std::size_t i = begin; i < end; ++i)
             {
+                if (is_q8_0)
+                {
+                    std::span<const Q8Block> tensor_block_row(tensor_as_blocks+i*block_count,block_count);
+                    
+                    dest[i] = q8_dotprod( vec_as_blocks,tensor_block_row);
+                    continue;
+                }
                 //  if we have avx2 enabled use it here
                 if (use_avx2)
                 {
@@ -166,7 +185,6 @@ void Machine::tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec
                 }
                 else
                 {
-
                     dest[i] = dot_prod(vec, tensor_row_to_floats(tensor, i));
                 }
             }
@@ -253,6 +271,63 @@ std::span<float> Machine::kv_row(std::vector<float>& cache, long layer, long pos
     return std::span<float>(cache.data()+layer_size*layer + pos*row_size,row_size);
 }   
 
+size_t Machine::quantize(std::span<const float> f32_vec)
+{
+    //  amax = largest absolute value in a block of 32 
+    //  scale = amax/127
+    //  then, divide all values in a block by scale
+    //  then round that divided value to the nearest whole number (std::round)
+    //  store in that new block
+    size_t block_count = f32_vec.size()/32;
+
+    for(size_t i =0; i < block_count; ++i)
+    {
+        Q8Block& block = quantized_buffer[i];
+        //  find amax
+        float amax = 0.0f;
+        for(size_t j = i*32;j<i*32+32;++j)
+        {
+            amax = std::max(amax,std::fabs(f32_vec[j]));
+        }
+        float scale = amax / 127.0f;
+        float inv = 1.0f / scale;
+        block.scale = f32_to_f16(scale);
+        //  quantize & store
+        for(size_t j = i*32;j<i*32+32;++j)
+        {
+            if (scale == 0.0f)
+            {
+                block.q[j-i*32] = 0;
+                continue;
+            }
+            else
+            {
+                block.q[j-i*32] = static_cast<i8>(std::round(f32_vec[j] * inv));
+            }
+        }
+    }   
+    return block_count;
+}
+
+float Machine::q8_dotprod(std::span<const Q8Block> a, std::span<const Q8Block> b)
+{
+    float prod = 0.0f;
+    if (a.size() != b.size())
+    {
+        throw MachineException("cannot perform dot prod on mismatched vector sizes\n");
+    }
+    for(size_t i =0; i < a.size(); ++i)
+    {
+        float end_scale = f16_to_f32(a[i].scale) * f16_to_f32(b[i].scale);
+        i32 int_prod_sum = 0;
+        for(int j =0; j <32; ++j)
+        {
+            int_prod_sum += a[i].q[j] * b[i].q[j];
+        }
+        prod += end_scale * int_prod_sum;
+    }
+    return prod;
+}
 
 // generate n_toks tokens & returns the vector of generated tokens as strings
 std::vector<std::string> Machine::generate(std::string prompt, int n_toks)
