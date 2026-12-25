@@ -14,13 +14,7 @@ struct MachineException: std::runtime_error
     using std::runtime_error::runtime_error;
 };
 
-struct Q8Block
-{
-    u16 scale;
-    i8 q[32];
-};
 
-static_assert(sizeof(Q8Block) == 34, "Q8Block struct must be 34 bytes");
 
 class Machine 
 {
@@ -50,6 +44,8 @@ class Machine
     ThreadPool threadpool;
     //  Buffer for a quantized vector
     std::vector<Q8Block> quantized_buffer;
+    //  Dequantized for when converting a Q8 to F32
+    std::vector<float> dequant_row;
     //////////////////////////////
     ////// METHODS
     //////////////////////////////

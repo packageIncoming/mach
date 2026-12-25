@@ -21,6 +21,14 @@ using i32 = int32_t;
 using i16 = int16_t;
 using i8 = int8_t;
 
+struct Q8Block
+{
+    u16 scale;
+    i8 q[32];
+};
+
+static_assert(sizeof(Q8Block) == 34, "Q8Block struct must be 34 bytes");
+
 
 //  utility functions
 

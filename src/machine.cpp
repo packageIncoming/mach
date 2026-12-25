@@ -26,6 +26,18 @@ std::span<const float> Machine::tensor_row_to_floats(const Tensor& tensor, int r
         );
     }
 
+    //  Q8_0: dequantize the row (scale x q) into dequant_row; only the embedding lookup lands here
+    if (tensor.type == static_cast<u32>(TensorType::Q8_0))
+    {
+        const Q8Block* blocks = reinterpret_cast<const Q8Block*>(tensor.data.data()) + static_cast<size_t>(row) * (c_count / 32);
+        dequant_row.resize(c_count);
+        for (int j = 0; j < c_count; ++j)
+        {
+            dequant_row[j] = f16_to_f32(blocks[j / 32].scale) * blocks[j / 32].q[j % 32];
+        }
+        return dequant_row;
+    }
+
     const size_t row_bytes = static_cast<size_t>(c_count) * sizeof(float);
     const size_t byte_offset = static_cast<size_t>(row) * row_bytes;
 
@@ -128,6 +140,7 @@ std::vector<float> Machine::rms_norm(std::span<const float> vec, std::span<const
     return out;
 }
 
+
 void Machine::tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec, std::span<float> dest )
 {
     //  Checks to make sure everything is sized right
@@ -175,17 +188,26 @@ void Machine::tensor_2d_vec_mul(const Tensor& tensor, const std::span<float> vec
                 {
                     std::span<const Q8Block> tensor_block_row(tensor_as_blocks+i*block_count,block_count);
                     
-                    dest[i] = q8_dotprod( vec_as_blocks,tensor_block_row);
-                    continue;
-                }
-                //  if we have avx2 enabled use it here
-                if (use_avx2)
-                {
-                    dest[i] = dot_avx2(vec, tensor_row_to_floats(tensor, i));
+                    if (use_avx2)
+                    {
+                        dest[i] = q8_dotprod_avx2(vec_as_blocks,tensor_block_row);
+                    }
+                    else
+                    {
+                        dest[i] = q8_dotprod( vec_as_blocks,tensor_block_row);
+                    }
                 }
                 else
                 {
-                    dest[i] = dot_prod(vec, tensor_row_to_floats(tensor, i));
+                    //  if we have avx2 enabled use it here
+                    if (use_avx2)
+                    {
+                        dest[i] = dot_avx2(vec, tensor_row_to_floats(tensor, i));
+                    }
+                    else
+                    {
+                        dest[i] = dot_prod(vec, tensor_row_to_floats(tensor, i));
+                    }
                 }
             }
         });

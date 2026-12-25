@@ -10,8 +10,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 add_compile_options(-Wall -Wextra -Werror)
 add_executable(mach src/main.cpp src/loader.cpp src/shared.hpp src/tokenizer.h src/mach_tokenizer.cpp src/machine.cpp src/avx2.cpp src/threadpool.cpp)
-set_source_files_properties(src/avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma")
-
+set_source_files_properties(src/avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c")
 set(MACH_SANITIZE "" CACHE STRING "sanitizer build: 'address' (ASan and UBSan), 'thread' (TSan) or empty")
 
 if(MACH_SANITIZE STREQUAL "address")
